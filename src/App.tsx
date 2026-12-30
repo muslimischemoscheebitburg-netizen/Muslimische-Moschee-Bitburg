@@ -16,7 +16,7 @@ import { PrayerPdfSection } from './components/PrayerPdfSection';
 import { QuranVersesBand } from './components/QuranVersesBand';
 import { ResilientImage } from './components/ResilientImage';
 import { SearchOverlay } from './components/SearchAndAdminAuth';
-import { ACCENT_PRESETS, createInitialSiteData } from './data/defaults';
+import { ACCENT_PRESETS, createInitialSiteData, upgradeLegacyMedia } from './data/defaults';
 import { MONTH_NAMES, UI_TEXT } from './i18n/translations';
 import {
   AdminAuthHashes,
@@ -109,7 +109,15 @@ export function App() {
         if (!active) return;
         const fallback = createInitialSiteData();
         setSiteData((prev) => {
-          const base = pub.site ? { ...fallback, ...pub.site, inquiries: [], rsvps: [] } : prev;
+          const base = pub.site
+            ? {
+                ...fallback,
+                ...pub.site,
+                media: upgradeLegacyMedia(pub.site.media, fallback.media),
+                inquiries: [],
+                rsvps: [],
+              }
+            : prev;
           return {
             ...base,
             events: base.events.map((ev) => ({
@@ -299,7 +307,13 @@ export function App() {
         const adminData = await apiAdminLoadData();
         const fallback = createInitialSiteData();
         setSiteData({
-          ...(adminData.site ? { ...fallback, ...adminData.site } : siteData),
+          ...(adminData.site
+            ? {
+                ...fallback,
+                ...adminData.site,
+                media: upgradeLegacyMedia(adminData.site.media, fallback.media),
+              }
+            : siteData),
           inquiries: adminData.inquiries,
           rsvps: adminData.rsvps,
         });
@@ -424,6 +438,7 @@ export function App() {
                 alt={siteName}
                 className="absolute inset-0 h-full w-full object-cover object-center"
                 fallbackTitle={siteName}
+                loading="eager"
               />
               <div
                 aria-hidden="true"
@@ -580,6 +595,8 @@ export function App() {
         <QiblaAndGallerySection
           lang={lang}
           overrides={siteData.overrides}
+          heroImage={siteData.media.heroImage}
+          schoolImage={siteData.media.schoolImage}
           communityImage={siteData.media.communityImage}
           architectureImage={siteData.media.architectureImage}
           showGallery={siteData.design.showGalleryStrip}

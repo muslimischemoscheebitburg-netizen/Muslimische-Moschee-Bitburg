@@ -1,6 +1,6 @@
 // Lean, Cloudflare-compatible Service Worker for Bitburger Moschee PWA
 // Bump CACHE_VERSION whenever you want to invalidate all cached assets.
-const CACHE_VERSION = 'bitburger-moschee-v1';
+const CACHE_VERSION = 'bitburger-moschee-v2';
 const STATIC_PRECACHE = [
   '/',
   '/index.html',
@@ -41,10 +41,19 @@ self.addEventListener('fetch', (event) => {
   if (request.method !== 'GET') return;
 
   const url = new URL(request.url);
-  // Only handle same-origin HTTP(S) requests; always bypass /api/* so D1/R2 & auth stay live.
+  // Only handle same-origin HTTP(S) requests; always bypass /api/* and dev module paths.
   if (url.origin !== self.location.origin) return;
   if (url.pathname === '/api' || url.pathname.startsWith('/api/')) return;
   if (url.pathname === '/sw.js') return;
+  if (
+    url.pathname.startsWith('/@vite') ||
+    url.pathname.startsWith('/@fs') ||
+    url.pathname.startsWith('/@react-refresh') ||
+    url.pathname.startsWith('/node_modules/') ||
+    /\.(ts|tsx|jsx|mjs)$/.test(url.pathname)
+  ) {
+    return;
+  }
 
   // Navigation requests (HTML pages): network-first with cached app-shell offline fallback.
   if (request.mode === 'navigate') {
@@ -65,20 +74,25 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Static assets (JS, CSS, images, icons, fonts): stale-while-revalidate for fast loads + fresh updates.
-  event.respondWith(
-    caches.match(request).then((cached) => {
-      const networkFetch = fetch(request)
-        .then((response) => {
-          if (response.ok && response.type === 'basic') {
-            const copy = response.clone();
-            caches.open(CACHE_VERSION).then((cache) => cache.put(request, copy));
-          }
-          return response;
-        })
-        .catch(() => cached || Response.error());
+  // Hashed Vite bundle assets & media: stale-while-revalidate for fast loads + fresh updates.
+  if (
+    url.pathname.startsWith('/assets/') ||
+    /\.(png|jpe?g|webp|svg|ico|woff2?|css|js)$/i.test(url.pathname)
+  ) {
+    event.respondWith(
+      caches.match(request).then((cached) => {
+        const networkFetch = fetch(request)
+          .then((response) => {
+            if (response.ok && response.type === 'basic') {
+              const copy = response.clone();
+              caches.open(CACHE_VERSION).then((cache) => cache.put(request, copy));
+            }
+            return response;
+          })
+          .catch(() => cached || Response.error());
 
-      return cached || networkFetch;
-    })
-  );
+        return cached || networkFetch;
+      })
+    );
+  }
 });

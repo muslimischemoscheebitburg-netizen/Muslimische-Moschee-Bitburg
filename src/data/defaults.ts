@@ -10,11 +10,152 @@ import {
 } from '../types';
 
 export const DEFAULT_IMAGES = {
-  hero: '/src/assets/images/bitburg_moschee_hero_v2_1798665922745.jpg',
-  school: '/src/assets/images/moschee_bibliothek_1798663702821.jpg',
-  community: '/src/assets/images/bitburg_moschee_wudu_interior_1798665962119.jpg',
+  hero: '/src/assets/images/bitburg_hall_hero_1798668923291.jpg',
+  school: '/src/assets/images/bitburg_school_room_1798668926948.jpg',
+  community: '/src/assets/images/bitburg_mihrab_minbar_1798668924548.jpg',
   architecture: '/src/assets/images/real_bitburger_moschee.jpg',
 };
+
+const LEGACY_MEDIA_PATHS: Record<keyof MosqueSiteData['media'], string[]> = {
+  heroImage: [
+    '/src/assets/images/bitburg_moschee_hero_v2_1798665922745.jpg',
+    '/src/assets/images/hero_bitburger_moschee_1798663701289.jpg',
+  ],
+  schoolImage: ['/src/assets/images/moschee_bibliothek_1798663702821.jpg'],
+  communityImage: [
+    '/src/assets/images/bitburg_moschee_wudu_interior_1798665962119.jpg',
+    '/src/assets/images/moschee_gemeinschaft_1798663701893.jpg',
+  ],
+  architectureImage: ['/src/assets/images/moschee_architektur_detail_1798663703481.jpg'],
+};
+
+export function upgradeLegacyMedia(
+  media: Partial<MosqueSiteData['media']> | undefined,
+  fallback: MosqueSiteData['media']
+): MosqueSiteData['media'] {
+  const merged: MosqueSiteData['media'] = { ...fallback, ...(media ?? {}) };
+  (Object.keys(LEGACY_MEDIA_PATHS) as Array<keyof MosqueSiteData['media']>).forEach((key) => {
+    if (LEGACY_MEDIA_PATHS[key].includes(merged[key])) {
+      merged[key] = fallback[key];
+    }
+  });
+  return merged;
+}
+
+export interface MosqueGalleryItem {
+  id: string;
+  slot?: 'hero' | 'community' | 'school' | 'architecture';
+  src: string;
+  title: LocalizedText;
+  caption: LocalizedText;
+  isWikimedia?: boolean;
+}
+
+export const MOSQUE_GALLERY: MosqueGalleryItem[] = [
+  {
+    id: 'hall-main',
+    slot: 'hero',
+    src: '/src/assets/images/bitburg_hall_hero_1798668923291.jpg',
+    title: {
+      de: 'Hauptgebetsraum',
+      en: 'Main Prayer Hall',
+      ar: 'المصلى الرئيسي',
+    },
+    caption: {
+      de: 'Heller Gebetsraum mit türkisfarbenem Teppich, Mosaikfliesen und Empore',
+      en: 'Bright prayer hall featuring turquoise carpet, mosaic tiles, and gallery',
+      ar: 'مصلى رحب ومضيء بالسجاد الفيروزي وفسيفساء الجدران والشرفة العلوية',
+    },
+  },
+  {
+    id: 'mihrab-minbar',
+    slot: 'community',
+    src: '/src/assets/images/bitburg_mihrab_minbar_1798668924548.jpg',
+    title: {
+      de: 'Mihrab & Minbar',
+      en: 'Mihrab & Minbar',
+      ar: 'المحراب والمنبر',
+    },
+    caption: {
+      de: 'Gebetsnische (Mihrab) mit blau-goldener Ornamentik und Holz-Minbar',
+      en: 'Arched blue-and-gold mihrab niche alongside the carved wooden minbar',
+      ar: 'محراب مزخرف بالأزرق والذهبي بجانب المنبر الخشبي المنحوت',
+    },
+  },
+  {
+    id: 'hall-columns',
+    src: '/src/assets/images/bitburg_hall_columns_1798668925391.jpg',
+    title: {
+      de: 'Blick zur Gebetsnische',
+      en: 'View Toward the Mihrab',
+      ar: 'إطلالة نحو المحراب',
+    },
+    caption: {
+      de: 'Mosaik-Säulen, Kristallkronleuchter und klare Gebetsreihen',
+      en: 'Mosaic-clad columns, crystal chandelier, and aligned prayer rows',
+      ar: 'أعمدة مزينة بالفسيفساء وثريا كريستال وصفوف صلاة مرتبة',
+    },
+  },
+  {
+    id: 'chandelier-mezzanine',
+    src: '/src/assets/images/bitburg_chandelier_detail_1798668926804.jpg',
+    title: {
+      de: 'Kronleuchter & Empore',
+      en: 'Chandelier & Mezzanine',
+      ar: 'الثريا والشرفة العلوية',
+    },
+    caption: {
+      de: 'Großer Messing-Ringkronleuchter über dem zentralen Teppich-Medaillon',
+      en: 'Ornate circular brass chandelier above the central carpet medallion',
+      ar: 'ثريا نحاسية دائرية كبيرة فوق الزخرفة المركزية للسجاد',
+    },
+  },
+  {
+    id: 'vestibule-mosaic',
+    src: '/src/assets/images/bitburg_vestibule_1798668927360.jpg',
+    title: {
+      de: 'Eingangsbereich',
+      en: 'Entrance Hallway',
+      ar: 'مدخل المسجد',
+    },
+    caption: {
+      de: 'Freundlicher Flur mit geometrischen blauen Mosaikfliesen',
+      en: 'Welcoming vestibule tiled with geometric blue-and-white mosaics',
+      ar: 'ممر استقبال أنيق مزين ببلاط الفسيفساء الهندسي الأزرق والأبيض',
+    },
+  },
+  {
+    id: 'school-room',
+    slot: 'school',
+    src: '/src/assets/images/bitburg_school_room_1798668926948.jpg',
+    title: {
+      de: 'Unterrichtsraum (Schule)',
+      en: 'Mosque School Classroom',
+      ar: 'قاعة مدرسة المسجد',
+    },
+    caption: {
+      de: 'Ruhiger, heller Lernraum für den Wochenendunterricht der Kinder',
+      en: 'Calm, sunlit classroom for weekend children’s classes',
+      ar: 'قاعة هادئة ومضيئة لدروس الأطفال في نهاية الأسبوع',
+    },
+  },
+  {
+    id: 'exterior-real',
+    slot: 'architecture',
+    src: '/src/assets/images/real_bitburger_moschee.jpg',
+    title: {
+      de: 'Außenansicht',
+      en: 'Exterior View',
+      ar: 'الواجهة الخارجية',
+    },
+    caption: {
+      de: 'Bitburger Moschee, Prälat-Benz-Straße 4a',
+      en: 'Bitburg Mosque, Prälat-Benz-Straße 4a',
+      ar: 'مسجد بيتبورغ، Prälat-Benz-Straße 4a',
+    },
+    isWikimedia: true,
+  },
+];
 
 export const PUBLIC_LINKS = {
   website: 'https://www.bitburger-moschee.de',

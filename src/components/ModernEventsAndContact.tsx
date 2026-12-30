@@ -4,19 +4,22 @@ import {
   CalendarPlus,
   Check,
   CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
   Clock,
   Compass,
   Copy,
   ExternalLink,
   Mail,
   MapPin,
+  Maximize2,
   Navigation,
   Send,
   Users,
   X,
 } from 'lucide-react';
 import { Coordinates, Qibla } from 'adhan';
-import { EVENT_CATEGORY_IDS, pickI18n, PUBLIC_LINKS } from '../data/defaults';
+import { EVENT_CATEGORY_IDS, MOSQUE_GALLERY, pickI18n, PUBLIC_LINKS } from '../data/defaults';
 import {
   CONTACT_SUBJECTS_I18N,
   EVENT_CATEGORY_LABELS,
@@ -357,14 +360,60 @@ export const ModernEventsSection: React.FC<{
 export const QiblaAndGallerySection: React.FC<{
   lang: Lang;
   overrides: SiteContentOverrides;
+  heroImage: string;
+  schoolImage: string;
   communityImage: string;
   architectureImage: string;
   showGallery: boolean;
   showQibla: boolean;
   onNotify: (msg: string) => void;
-}> = ({ lang, overrides, communityImage, architectureImage, showGallery, showQibla, onNotify }) => {
+}> = ({
+  lang,
+  overrides,
+  heroImage,
+  schoolImage,
+  communityImage,
+  architectureImage,
+  showGallery,
+  showQibla,
+  onNotify,
+}) => {
   const t = UI_TEXT[lang];
+  const isRtl = lang === 'ar';
   const qiblaDeg = useMemo(() => Math.round(((Qibla(BITBURG_COORDS) + 360) % 360) * 10) / 10, []);
+  const [lightboxIdx, setLightboxIdx] = useState<number | null>(null);
+
+  const galleryItems = useMemo(() => {
+    const slotMap = {
+      hero: heroImage,
+      school: schoolImage,
+      community: communityImage,
+      architecture: architectureImage,
+    };
+    return MOSQUE_GALLERY.map((item) => ({
+      ...item,
+      src: item.slot ? slotMap[item.slot] || item.src : item.src,
+    }));
+  }, [heroImage, schoolImage, communityImage, architectureImage]);
+
+  useEffect(() => {
+    if (lightboxIdx === null) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setLightboxIdx(null);
+      if (e.key === 'ArrowRight') {
+        setLightboxIdx((i) =>
+          i === null ? null : (i + (isRtl ? -1 : 1) + galleryItems.length) % galleryItems.length
+        );
+      }
+      if (e.key === 'ArrowLeft') {
+        setLightboxIdx((i) =>
+          i === null ? null : (i + (isRtl ? 1 : -1) + galleryItems.length) % galleryItems.length
+        );
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [lightboxIdx, isRtl, galleryItems.length]);
 
   if (!showGallery && !showQibla) return null;
 
@@ -373,43 +422,176 @@ export const QiblaAndGallerySection: React.FC<{
   const fullAddress = `${street}, ${postalCity}`;
   const siteName = overrides.name || t.siteName;
   const mapsUrl = `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(fullAddress)}`;
+  const activePhoto = lightboxIdx !== null ? galleryItems[lightboxIdx] : null;
 
   return (
-    <section className="py-16 sm:py-20 bg-white border-b border-[#E1E6E3]">
-      <div className="mx-auto max-w-6xl px-5 sm:px-8 space-y-10">
+    <section id="galerie" className="scroll-mt-20 py-16 sm:py-20 bg-white border-b border-[#E1E6E3]">
+      <div className="mx-auto max-w-6xl px-5 sm:px-8 space-y-12">
         {showGallery && (
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
-            <div className="aspect-[16/10] overflow-hidden bg-[#ECEFED]" style={{ borderRadius: 'var(--radius-card)' }}>
-              <ResilientImage
-                src={communityImage}
-                alt={siteName}
-                className="h-full w-full object-cover"
-                fallbackTitle={siteName}
-              />
-            </div>
-            <figure className="space-y-2">
-              <div className="aspect-[16/10] overflow-hidden bg-[#ECEFED]" style={{ borderRadius: 'var(--radius-card)' }}>
-                <ResilientImage
-                  src={architectureImage}
-                  alt={siteName}
-                  className="h-full w-full object-cover"
-                  fallbackTitle={siteName}
-                />
+          <div className="space-y-6">
+            <div className="flex flex-col gap-2 sm:flex-row sm:items-end sm:justify-between">
+              <div>
+                <p className="text-xs font-semibold uppercase tracking-[0.14em] accent-text">
+                  {t.galleryKicker}
+                </p>
+                <h2 className="mt-1.5 font-display text-3xl sm:text-4xl font-bold tracking-tight text-[#101613]">
+                  {t.galleryTitle}
+                </h2>
               </div>
-              {architectureImage.includes('real_bitburger_moschee.jpg') && (
-                <figcaption className="text-[11px] text-[#67716B]">
-                  {siteName} —{' '}
+              <p className="text-sm text-[#67716B]">{t.gallerySubtitle}</p>
+            </div>
+
+            <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
+              {galleryItems.map((item, idx) => {
+                const isFeatured = idx === 0;
+                const title = item.title[lang];
+                const isWikimedia =
+                  item.isWikimedia && item.src.includes('real_bitburger_moschee.jpg');
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => setLightboxIdx(idx)}
+                    aria-label={`${title} — ${t.galleryOpenLabel}`}
+                    className={`group relative overflow-hidden bg-[#ECEFED] text-start cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] ${
+                      isFeatured
+                        ? 'col-span-2 aspect-[16/9] lg:aspect-auto lg:min-h-[250px]'
+                        : 'aspect-[4/3]'
+                    }`}
+                    style={{ borderRadius: 'var(--radius-card)' }}
+                  >
+                    <ResilientImage
+                      src={item.src}
+                      alt={title}
+                      className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
+                      fallbackTitle={title}
+                    />
+                    <div
+                      aria-hidden="true"
+                      className="absolute inset-0 bg-gradient-to-t from-[#061812]/80 via-[#061812]/15 to-transparent opacity-90 group-hover:opacity-100 transition-opacity"
+                    />
+                    <div className="absolute inset-x-0 bottom-0 p-3 sm:p-4 flex items-end justify-between gap-2 text-white">
+                      <div className="min-w-0">
+                        <p className={`font-semibold leading-tight truncate ${isFeatured ? 'text-base sm:text-lg' : 'text-xs sm:text-sm'}`}>
+                          {title}
+                        </p>
+                        {isFeatured && (
+                          <p className="mt-1 hidden sm:block text-xs text-white/80 line-clamp-1">
+                            {item.caption[lang]}
+                          </p>
+                        )}
+                        {isWikimedia && (
+                          <p className="mt-0.5 text-[11px] text-white/70 truncate">
+                            Wikimedia Commons · CC BY-SA 3.0
+                          </p>
+                        )}
+                      </div>
+                      <span className="hidden sm:inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-white/15 backdrop-blur-sm text-white group-hover:bg-white/25 transition-colors">
+                        <Maximize2 className="h-3.5 w-3.5" />
+                      </span>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+
+            {architectureImage.includes('real_bitburger_moschee.jpg') && (
+              <p className="text-[11px] text-[#67716B]">
+                {t.galleryTitle} · {galleryItems[galleryItems.length - 1].title[lang]}:{' '}
+                <a
+                  href="https://commons.wikimedia.org/wiki/File:Bitburger_Moschee.jpg"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="underline hover:text-[#101613]"
+                >
+                  Abdulohamido · Wikimedia Commons (CC BY-SA 3.0)
+                </a>
+              </p>
+            )}
+          </div>
+        )}
+
+        {activePhoto && lightboxIdx !== null && (
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label={activePhoto.title[lang]}
+            className="fixed inset-0 z-50 flex flex-col justify-between bg-[#05120E]/95 backdrop-blur-sm p-4 sm:p-6"
+            onClick={() => setLightboxIdx(null)}
+          >
+            <div
+              className="flex items-center justify-between gap-4 text-white"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <span className="font-mono-nums text-xs sm:text-sm text-white/75">
+                {lightboxIdx + 1} / {galleryItems.length}
+              </span>
+              <button
+                type="button"
+                onClick={() => setLightboxIdx(null)}
+                aria-label={t.closeLabel}
+                className="inline-flex h-10 w-10 items-center justify-center rounded-full bg-white/10 text-white hover:bg-white/20 cursor-pointer transition-colors"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            <div
+              className="relative my-auto flex items-center justify-center py-4 max-h-[75dvh]"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <button
+                type="button"
+                onClick={() =>
+                  setLightboxIdx((lightboxIdx - 1 + galleryItems.length) % galleryItems.length)
+                }
+                aria-label={t.galleryPhotoPrev}
+                className="absolute start-0 sm:start-2 z-10 inline-flex h-11 w-11 items-center justify-center rounded-full bg-[#061812]/75 border border-white/15 text-white hover:bg-[#061812] cursor-pointer transition-colors"
+              >
+                {isRtl ? <ChevronRight className="h-5 w-5" /> : <ChevronLeft className="h-5 w-5" />}
+              </button>
+
+              <img
+                src={activePhoto.src}
+                alt={activePhoto.title[lang]}
+                referrerPolicy="no-referrer"
+                className="max-h-[70dvh] max-w-full w-auto object-contain shadow-2xl"
+                style={{ borderRadius: 'var(--radius-card)' }}
+              />
+
+              <button
+                type="button"
+                onClick={() => setLightboxIdx((lightboxIdx + 1) % galleryItems.length)}
+                aria-label={t.galleryPhotoNext}
+                className="absolute end-0 sm:end-2 z-10 inline-flex h-11 w-11 items-center justify-center rounded-full bg-[#061812]/75 border border-white/15 text-white hover:bg-[#061812] cursor-pointer transition-colors"
+              >
+                {isRtl ? <ChevronLeft className="h-5 w-5" /> : <ChevronRight className="h-5 w-5" />}
+              </button>
+            </div>
+
+            <div
+              className="mx-auto max-w-2xl text-center text-white"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <p className="font-display text-lg sm:text-xl font-semibold">
+                {activePhoto.title[lang]}
+              </p>
+              <p className="mt-1 text-xs sm:text-sm text-white/75">
+                {activePhoto.caption[lang]}
+              </p>
+              {activePhoto.isWikimedia && activePhoto.src.includes('real_bitburger_moschee.jpg') && (
+                <p className="mt-1.5 text-[11px] text-white/60">
                   <a
                     href="https://commons.wikimedia.org/wiki/File:Bitburger_Moschee.jpg"
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="underline hover:text-[#101613]"
+                    className="underline hover:text-white"
                   >
                     Abdulohamido · Wikimedia Commons (CC BY-SA 3.0)
                   </a>
-                </figcaption>
+                </p>
               )}
-            </figure>
+            </div>
           </div>
         )}
 

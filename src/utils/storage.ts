@@ -1,3 +1,4 @@
+import { upgradeLegacyMedia } from '../data/defaults';
 import { AdminAuthHashes, KhutbaConfig, Lang, MosqueSiteData } from '../types';
 
 const DB_NAME = 'bitburger_moschee_db_v3';
@@ -102,10 +103,7 @@ export function loadSiteData(fallback: MosqueSiteData): MosqueSiteData {
     const raw = window.localStorage.getItem(STATE_KEY);
     if (!raw) return fallback;
     const parsed = JSON.parse(raw) as Partial<MosqueSiteData>;
-    const mergedMedia = { ...fallback.media, ...(parsed.media ?? {}) };
-    if (mergedMedia.architectureImage === '/src/assets/images/moschee_architektur_detail_1798663703481.jpg') {
-      mergedMedia.architectureImage = fallback.media.architectureImage;
-    }
+    const mergedMedia = upgradeLegacyMedia(parsed.media, fallback.media);
     return {
       overrides: { ...fallback.overrides, ...(parsed.overrides ?? {}) },
       design: { ...fallback.design, ...(parsed.design ?? {}) },
