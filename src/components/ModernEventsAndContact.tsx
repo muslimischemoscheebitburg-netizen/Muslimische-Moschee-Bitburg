@@ -414,10 +414,10 @@ export const QiblaAndGallerySection: React.FC<{
 
         {showQibla && (
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
-            <div className="lg:col-span-5 card-modern p-6 sm:p-8 flex items-center justify-between gap-6">
-              <div>
+            <div className="lg:col-span-5 card-modern p-5 sm:p-8 flex items-center justify-between gap-4 sm:gap-6">
+              <div className="min-w-0">
                 <p className="flex items-center gap-2 text-xs font-semibold uppercase tracking-[0.14em] accent-text">
-                  <Compass className="h-4 w-4" />
+                  <Compass className="h-4 w-4 shrink-0" />
                   {t.qiblaLabel}
                 </p>
                 <p className="mt-2 font-mono-nums text-3xl sm:text-4xl font-semibold text-[#101613]">
@@ -425,7 +425,7 @@ export const QiblaAndGallerySection: React.FC<{
                 </p>
                 <p className="mt-1 text-xs text-[#67716B]">{t.qiblaDesc}</p>
               </div>
-              <svg viewBox="0 0 120 120" className="h-24 w-24 shrink-0" aria-label={t.qiblaLabel}>
+              <svg viewBox="0 0 120 120" className="h-20 w-20 sm:h-24 sm:w-24 shrink-0" aria-label={t.qiblaLabel}>
                 <circle cx="60" cy="60" r="54" fill="#F6F8F7" stroke="#D5DBD7" strokeWidth="1.5" />
                 <text x="60" y="20" textAnchor="middle" fontSize="11" fill="#101613" fontWeight="600">N</text>
                 <g transform={`rotate(${qiblaDeg} 60 60)`}>
@@ -436,27 +436,27 @@ export const QiblaAndGallerySection: React.FC<{
               </svg>
             </div>
 
-            <div className="lg:col-span-7 card-modern p-6 sm:p-8 flex flex-col justify-between gap-5">
+            <div className="lg:col-span-7 card-modern p-5 sm:p-8 flex flex-col justify-between gap-5">
               <div>
                 <p className="text-xs font-semibold uppercase tracking-[0.14em] accent-text">
                   {t.locationKicker}
                 </p>
-                <h3 className="mt-1.5 font-display text-2xl font-bold text-[#101613]">
+                <h3 className="mt-1.5 font-display text-xl sm:text-2xl font-bold text-[#101613] break-words">
                   {fullAddress}
                 </h3>
                 <p className="mt-2 text-sm text-[#525C56]">{overrides.parkingNote || t.parkingNote}</p>
               </div>
 
-              <div className="flex flex-wrap gap-2.5">
+              <div className="grid grid-cols-1 sm:flex sm:flex-wrap gap-2.5">
                 <a
                   href={mapsUrl}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="inline-flex items-center gap-2 btn-accent px-4 py-2.5 text-sm font-medium"
+                  className="inline-flex min-h-[44px] items-center justify-center gap-2 btn-accent px-4 py-2.5 text-sm font-medium"
                 >
-                  <Navigation className="h-4 w-4" />
+                  <Navigation className="h-4 w-4 shrink-0" />
                   {t.routeBtn}
-                  <ExternalLink className="h-3.5 w-3.5" />
+                  <ExternalLink className="h-3.5 w-3.5 shrink-0" />
                 </a>
                 <button
                   type="button"
@@ -464,19 +464,19 @@ export const QiblaAndGallerySection: React.FC<{
                     navigator.clipboard?.writeText(`${siteName}, ${fullAddress}`);
                     onNotify(t.toastAddressCopied);
                   }}
-                  className="inline-flex items-center gap-2 btn-outline-modern px-4 py-2.5 text-sm font-medium cursor-pointer"
+                  className="inline-flex min-h-[44px] items-center justify-center gap-2 btn-outline-modern px-4 py-2.5 text-sm font-medium cursor-pointer"
                 >
-                  <Copy className="h-4 w-4" />
+                  <Copy className="h-4 w-4 shrink-0" />
                   {t.copyAddressBtn}
                 </button>
                 <a
                   href={PUBLIC_LINKS.mawaqit}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1.5 btn-outline-modern px-4 py-2.5 text-sm font-medium"
+                  className="inline-flex min-h-[44px] items-center justify-center gap-1.5 btn-outline-modern px-4 py-2.5 text-sm font-medium"
                 >
                   {t.mawaqitText}
-                  <ExternalLink className="h-3.5 w-3.5" />
+                  <ExternalLink className="h-3.5 w-3.5 shrink-0" />
                 </a>
               </div>
             </div>

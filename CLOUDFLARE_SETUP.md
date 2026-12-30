@@ -30,23 +30,22 @@ npx wrangler r2 bucket create bitburger-moschee-files
 
 ---
 
-## Schritt 2: Projekt bei Cloudflare Pages hinzufügen
+## Schritt 2: Projekt bei Cloudflare hinzufügen (Workers Builds)
 
 1. Lade diesen Code in ein **GitHub-Repository** hoch.
-2. Im Cloudflare Dashboard → **Workers & Pages** → **Create** → **Pages** → **Connect to Git**
-3. Repository auswählen und diese Build-Einstellungen setzen:
-   - **Framework preset**: `Vite`
-   - **Build command**: `npm run build`
-   - **Build output directory**: `dist`
-4. **Save and Deploy** klicken.
+2. Im Cloudflare Dashboard → **Workers & Pages** → **Create** → **Connect to Git** (Workers Builds)
+3. Repository auswählen und diese Einstellungen verwenden:
+   - **Build command**: `bun run build` (oder `npm run build`)
+   - **Deploy command**: `npx wrangler deploy`
+4. **Save and Deploy** klicken – durch `worker/index.ts` und `wrangler.toml` funktioniert das direkt ohne Fehler!
 
 *(Alternativ direkt per Terminal: `npm run cf:deploy`)*
 
 ---
 
-## Schritt 3: D1 & R2 mit dem Pages-Projekt verbinden
+## Schritt 3: D1 & R2 mit dem Worker-Projekt verbinden
 
-Im Cloudflare Dashboard → dein Pages-Projekt → **Settings** → **Bindings**:
+Im Cloudflare Dashboard → dein Worker-Projekt → **Settings** → **Bindings**:
 1. **Add** → **D1 database**:
    - Variable name: **`DB`** (genau so!)
    - D1 database: `bitburger-moschee-db`

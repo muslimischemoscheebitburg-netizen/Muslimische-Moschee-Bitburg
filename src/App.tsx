@@ -432,11 +432,11 @@ export function App() {
             </>
           )}
 
-          <div className="relative z-10 mx-auto max-w-5xl px-5 sm:px-8 pt-20 pb-14 sm:pt-28 sm:pb-20 text-center">
+          <div className="relative z-10 mx-auto max-w-5xl px-4 sm:px-8 pt-14 pb-10 sm:pt-24 sm:pb-16 lg:pt-28 lg:pb-20 text-center">
             <p
               dir="rtl"
               lang="ar"
-              className={`font-quran text-xl sm:text-2xl ${
+              className={`font-quran text-lg sm:text-2xl ${
                 isLightHero ? 'accent-text' : 'text-[#E3C98C]'
               }`}
             >
@@ -444,39 +444,39 @@ export function App() {
             </p>
 
             <p
-              className={`mt-4 text-xs sm:text-sm font-semibold uppercase tracking-[0.16em] ${
+              className={`mt-3 sm:mt-4 text-[11px] sm:text-sm font-semibold uppercase tracking-[0.14em] sm:tracking-[0.16em] ${
                 isLightHero ? 'text-[#5E6862]' : 'text-[#D8BC79]'
               }`}
             >
               {siteData.overrides.heroKicker || t.heroKicker}
             </p>
 
-            <h1 className="mx-auto mt-4 max-w-4xl font-display text-[clamp(2.25rem,5vw,4.1rem)] font-bold leading-[1.08] tracking-tight">
+            <h1 className="mx-auto mt-3 sm:mt-4 max-w-4xl font-display text-[clamp(1.75rem,5.6vw,4.1rem)] font-bold leading-[1.12] tracking-tight break-words">
               {siteData.overrides.heroHeadline || t.heroHeadline}
             </h1>
 
             <p
-              className={`mx-auto mt-6 max-w-2xl text-base sm:text-lg leading-relaxed ${
+              className={`mx-auto mt-4 sm:mt-6 max-w-2xl text-sm sm:text-lg leading-relaxed ${
                 isLightHero ? 'text-[#525C56]' : 'text-white/85'
               }`}
             >
               {siteData.overrides.heroSubtitle || t.heroSubtitle}
             </p>
 
-            <div className="mt-9 flex flex-wrap items-center justify-center gap-3.5">
+            <div className="mt-7 sm:mt-9 flex flex-col sm:flex-row items-stretch sm:items-center justify-center gap-3 sm:gap-3.5 max-w-sm sm:max-w-none mx-auto">
               <a
                 href="#gebetsplan"
-                className={`inline-flex items-center gap-2 px-7 py-3.5 text-sm font-semibold transition-colors ${
+                className={`inline-flex min-h-[48px] items-center justify-center gap-2 px-7 py-3 text-sm font-semibold transition-colors ${
                   isLightHero ? 'btn-accent' : 'bg-[#F7F1E2] text-[#071B15] hover:bg-white'
                 }`}
                 style={{ borderRadius: 'var(--radius-btn)' }}
               >
                 {t.heroPrimaryCta}
-                <ArrowRight className="h-4 w-4" />
+                <ArrowRight className="h-4 w-4 shrink-0" />
               </a>
               <a
                 href="#dokumente"
-                className={`inline-flex items-center px-7 py-3.5 text-sm font-medium border transition-colors ${
+                className={`inline-flex min-h-[48px] items-center justify-center px-7 py-3 text-sm font-medium border transition-colors ${
                   isLightHero
                     ? 'border-[#D2D9D5] text-[#101613] hover:bg-[#F4F6F5]'
                     : 'border-white/35 bg-white/5 text-white hover:bg-white/15'
@@ -496,7 +496,7 @@ export function App() {
                 : 'border-white/15 bg-[#05140F]/85 backdrop-blur-md'
             }`}
           >
-            <div className="mx-auto max-w-6xl px-5 sm:px-8 py-4 grid grid-cols-2 lg:grid-cols-4 gap-4 text-start">
+            <div className="mx-auto max-w-6xl px-4 sm:px-8 py-3.5 sm:py-4 grid grid-cols-2 lg:grid-cols-4 gap-x-4 gap-y-3 text-start">
               <div>
                 <p className={`text-[11px] uppercase tracking-wider ${isLightHero ? 'text-[#67716B]' : 'text-white/60'}`}>
                   {t.statKhutbaLabel}

@@ -71,13 +71,13 @@ export const DocumentsAndSchoolSection: React.FC<DocumentsAndSchoolSectionProps>
             </p>
           </div>
 
-          <div className="mt-8 flex flex-wrap gap-2">
+          <div className="mt-7 -mx-5 px-5 sm:mx-0 sm:px-0 flex overflow-x-auto no-scrollbar sm:flex-wrap sm:overflow-visible gap-2 pb-1">
             {DOC_CATEGORY_IDS.map((catId) => (
               <button
                 key={catId}
                 type="button"
                 onClick={() => setCategory(catId)}
-                className={`px-4 py-2 text-sm font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                className={`min-h-[40px] shrink-0 px-4 py-2 text-sm font-medium transition-colors cursor-pointer whitespace-nowrap ${
                   category === catId
                     ? 'bg-[#071B15] text-white'
                     : 'bg-white border border-[#DCE2DF] text-[#4C5650] hover:border-[var(--accent)] hover:text-[#101613]'

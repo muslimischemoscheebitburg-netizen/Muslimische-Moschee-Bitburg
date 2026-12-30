@@ -10,12 +10,14 @@ import {
   KeyRound,
   LayoutDashboard,
   LogOut,
+  Menu,
   Palette,
   Plus,
   RotateCcw,
   Trash2,
   Type,
   Upload,
+  X,
 } from 'lucide-react';
 import {
   ACCENT_PRESETS,
@@ -111,6 +113,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const evCatLabels = EVENT_CATEGORY_LABELS[lang];
 
   const [tab, setTab] = useState<AdminTab>('overview');
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
   // Document Editor State
   const [editingDoc, setEditingDoc] = useState<MosqueDocument | null>(null);
@@ -420,9 +423,97 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     reader.readAsText(file);
   };
 
+  const activeNavItem = navItems.find((n) => n.id === tab) ?? navItems[0];
+
   return (
     <div className="min-h-screen bg-[#F3F5F4] text-[#101613] flex flex-col lg:flex-row">
-      <aside className="lg:w-72 lg:min-h-screen bg-[#071B15] text-white flex flex-col shrink-0">
+      {/* Compact Sticky Mobile Admin Header */}
+      <div className="lg:hidden sticky top-0 z-30 bg-[#071B15] text-white border-b border-white/10">
+        <div className="flex items-center justify-between gap-2 px-3.5 py-3">
+          <button
+            type="button"
+            onClick={() => setMobileMenuOpen((v) => !v)}
+            aria-label={mobileMenuOpen ? t.menuClose : t.menuOpen}
+            aria-expanded={mobileMenuOpen}
+            className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-white/20 text-white hover:bg-white/10 cursor-pointer"
+          >
+            {mobileMenuOpen ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}
+          </button>
+
+          <div className="min-w-0 flex-1 text-center">
+            <p className="text-[10px] uppercase tracking-[0.14em] text-[#D8BC79] truncate">
+              {t.admTitle}
+            </p>
+            <p className="text-sm font-semibold truncate">{activeNavItem.label}</p>
+          </div>
+
+          <div className="flex items-center gap-1.5 shrink-0">
+            <div className="inline-flex rounded border border-white/15 bg-white/5 p-0.5 text-[11px]">
+              {(['de', 'en', 'ar'] as const).map((l) => (
+                <button
+                  key={l}
+                  type="button"
+                  onClick={() => onChangeLang(l)}
+                  className={`px-1.5 py-1 rounded-xs font-semibold cursor-pointer ${
+                    lang === l ? 'bg-white text-[#071B15]' : 'text-white/75'
+                  }`}
+                >
+                  {l === 'ar' ? 'ع' : l.toUpperCase()}
+                </button>
+              ))}
+            </div>
+            <button
+              type="button"
+              onClick={onLogout}
+              aria-label={t.admBackSite}
+              className="inline-flex h-10 w-10 items-center justify-center rounded-lg border border-white/20 text-white hover:bg-white/10 cursor-pointer"
+            >
+              <LogOut className="h-4 w-4" />
+            </button>
+          </div>
+        </div>
+
+        {mobileMenuOpen && (
+          <nav className="border-t border-white/10 bg-[#0A241C] px-3 py-3 grid grid-cols-1 sm:grid-cols-2 gap-1.5 max-h-[70dvh] overflow-y-auto">
+            {navItems.map((item) => {
+              const Icon = item.icon;
+              const active = tab === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => {
+                    setTab(item.id);
+                    setMobileMenuOpen(false);
+                  }}
+                  className={`flex min-h-[44px] items-center gap-3 rounded-lg px-3.5 py-2.5 text-sm font-medium transition-colors cursor-pointer text-start ${
+                    active ? 'bg-white text-[#071B15]' : 'text-white/85 hover:bg-white/10'
+                  }`}
+                >
+                  <Icon className="h-4 w-4 shrink-0" />
+                  <span>{item.label}</span>
+                  {item.id === 'inbox' && openInquiries > 0 && (
+                    <span className="ms-auto font-mono-nums text-xs px-1.5 py-0.5 rounded bg-amber-400/20 text-amber-200">
+                      {openInquiries}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+            <button
+              type="button"
+              onClick={onLogout}
+              className="sm:col-span-2 mt-1 flex min-h-[44px] items-center justify-center gap-2 rounded-lg border border-white/20 px-4 py-2.5 text-sm font-medium text-white hover:bg-white/10 cursor-pointer"
+            >
+              <LogOut className="h-4 w-4" />
+              {t.admBackSite}
+            </button>
+          </nav>
+        )}
+      </div>
+
+      {/* Desktop / Laptop Sidebar */}
+      <aside className="hidden lg:flex lg:w-72 lg:min-h-screen lg:sticky lg:top-0 lg:self-start bg-[#071B15] text-white flex-col shrink-0">
         <div className="p-6 border-b border-white/10">
           <div className="flex items-center justify-between gap-2">
             <p className="text-xs uppercase tracking-[0.14em] text-[#D8BC79]">{t.admSubtitle}</p>
@@ -448,7 +539,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           )}
         </div>
 
-        <nav className="flex-1 p-3 flex lg:flex-col gap-1 overflow-x-auto lg:overflow-visible">
+        <nav className="flex-1 p-3 flex flex-col gap-1 overflow-y-auto">
           {navItems.map((item) => {
             const Icon = item.icon;
             const active = tab === item.id;
@@ -485,14 +576,14 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         </div>
       </aside>
 
-      <main className="flex-1 p-5 sm:p-8 lg:p-10 max-w-6xl w-full mx-auto">
+      <main className="flex-1 p-4 sm:p-8 lg:p-10 max-w-6xl w-full mx-auto min-w-0">
         {tab === 'overview' && (
           <div className="space-y-8">
             <div>
               <h2 className="font-display text-3xl font-bold tracking-tight">{t.admHello}</h2>
               <p className="mt-1 text-sm text-[#525C56]">{t.admHelloSub}</p>
             </div>
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+            <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
               <div className="card-modern p-5">
                 <p className="text-xs text-[#67716B]">{t.admKpiPdfs}</p>
                 <p className="mt-2 font-mono-nums text-3xl font-bold text-[#101613]">{uploadedPdfCount} / 12</p>

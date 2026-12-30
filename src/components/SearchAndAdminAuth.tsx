@@ -207,7 +207,7 @@ export const SearchOverlay: React.FC<SearchOverlayProps> = ({
     <div
       role="dialog"
       aria-modal="true"
-      className="fixed inset-0 z-50 flex items-start justify-center bg-black/60 px-4 pt-16 sm:pt-24 backdrop-blur-xs"
+      className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-black/60 px-3 sm:px-4 pt-6 pb-8 sm:pt-20 backdrop-blur-xs"
       onClick={onClose}
     >
       {step === 'search' ? (

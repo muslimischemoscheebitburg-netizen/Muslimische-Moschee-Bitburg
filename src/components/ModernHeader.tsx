@@ -39,10 +39,10 @@ export const ModernHeader: React.FC<ModernHeaderProps> = ({
 
   return (
     <header className="sticky top-0 z-40 border-b border-[#E1E6E3] bg-white/95 backdrop-blur-md">
-      <div className="mx-auto flex h-16 max-w-6xl items-center justify-between gap-4 sm:gap-8 px-4 sm:px-8">
+      <div className="mx-auto flex h-16 max-w-6xl items-center justify-between gap-2 sm:gap-6 px-3.5 sm:px-8">
         <a
           href="#top"
-          className="font-display text-lg sm:text-xl font-bold tracking-tight text-[#101613] whitespace-nowrap shrink-0"
+          className="font-display text-base sm:text-xl font-bold tracking-tight text-[#101613] truncate min-w-0"
         >
           {siteName}
         </a>
@@ -59,7 +59,7 @@ export const ModernHeader: React.FC<ModernHeaderProps> = ({
           ))}
         </nav>
 
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
           {/* Sleek Language Switcher DE | EN | ع */}
           <div
             role="group"
@@ -73,7 +73,7 @@ export const ModernHeader: React.FC<ModernHeaderProps> = ({
                 onClick={() => onChangeLang(opt.id)}
                 aria-label={opt.aria}
                 aria-pressed={lang === opt.id}
-                className={`px-2 py-1 text-xs font-semibold rounded-md transition-colors cursor-pointer whitespace-nowrap ${
+                className={`min-h-[32px] px-2 sm:px-2.5 py-1 text-xs font-semibold rounded-md transition-colors cursor-pointer whitespace-nowrap ${
                   lang === opt.id
                     ? 'bg-[#071B15] text-white'
                     : 'text-[#525C56] hover:text-[#101613]'
@@ -87,7 +87,7 @@ export const ModernHeader: React.FC<ModernHeaderProps> = ({
           <button
             type="button"
             onClick={onOpenSearch}
-            className="inline-flex items-center gap-1.5 btn-outline-modern px-3 py-1.5 text-sm font-medium cursor-pointer whitespace-nowrap shrink-0"
+            className="inline-flex min-h-[38px] min-w-[38px] items-center justify-center gap-1.5 btn-outline-modern px-2.5 sm:px-3.5 py-1.5 text-sm font-medium cursor-pointer whitespace-nowrap shrink-0"
             aria-label={t.searchBtn}
           >
             <Search className="h-4 w-4 text-[#525C56]" />
@@ -99,7 +99,7 @@ export const ModernHeader: React.FC<ModernHeaderProps> = ({
             onClick={() => setMobileOpen((prev) => !prev)}
             aria-label={mobileOpen ? t.menuClose : t.menuOpen}
             aria-expanded={mobileOpen}
-            className="inline-flex lg:hidden h-9 w-9 items-center justify-center rounded-lg border border-[#D2D9D5] text-[#101613] hover:bg-[#F4F6F5] cursor-pointer"
+            className="inline-flex lg:hidden h-10 w-10 items-center justify-center rounded-lg border border-[#D2D9D5] text-[#101613] hover:bg-[#F4F6F5] cursor-pointer"
           >
             {mobileOpen ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}
           </button>
@@ -107,19 +107,30 @@ export const ModernHeader: React.FC<ModernHeaderProps> = ({
       </div>
 
       {mobileOpen && (
-        <nav className="lg:hidden border-t border-[#E1E6E3] bg-white px-5 py-3">
+        <nav className="lg:hidden border-t border-[#E1E6E3] bg-white px-4 pb-5 pt-2 shadow-lg">
           <div className="flex flex-col divide-y divide-[#EEF1EF]">
             {navLinks.map((link) => (
               <a
                 key={link.href}
                 href={link.href}
                 onClick={() => setMobileOpen(false)}
-                className="py-3 text-base font-medium text-[#101613] hover:text-[var(--accent)]"
+                className="py-3.5 text-base font-medium text-[#101613] hover:text-[var(--accent)]"
               >
                 {link.label}
               </a>
             ))}
           </div>
+          <button
+            type="button"
+            onClick={() => {
+              setMobileOpen(false);
+              onOpenSearch();
+            }}
+            className="mt-3 w-full inline-flex items-center justify-center gap-2 btn-accent min-h-[46px] px-4 py-2.5 text-sm font-semibold cursor-pointer"
+          >
+            <Search className="h-4 w-4" />
+            {t.searchBtn}
+          </button>
         </nav>
       )}
     </header>

@@ -85,7 +85,7 @@ export const PrayerPdfSection: React.FC<PrayerPdfSectionProps> = ({
                 <p className="font-mono-nums text-4xl sm:text-5xl font-semibold tracking-tight text-white">
                   {active.activeTime}
                 </p>
-                <p className="text-xs text-white/70 mt-0.5 text-end">
+                <p className="text-xs text-white/70 mt-0.5 text-start sm:text-end">
                   {t.hourSuffix ? `${t.hourSuffix} · ` : ''}
                   {t.khutbaStartLabel}
                 </p>
@@ -135,58 +135,58 @@ export const PrayerPdfSection: React.FC<PrayerPdfSectionProps> = ({
         </div>
 
         {/* 12 Monthly PDF Cards */}
-        <div className="mt-10 grid grid-cols-1 gap-4 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4">
+        <div className="mt-8 sm:mt-10 grid grid-cols-2 gap-3 sm:gap-4 md:grid-cols-3 lg:grid-cols-4">
           {monthlyPdfs.map((m) => {
             const hasPdf = m.pdf !== null;
             const monthLabel = monthNames[m.monthIndex];
             return (
               <div
                 key={m.monthIndex}
-                className={`card-modern p-5 flex flex-col justify-between transition-colors ${
+                className={`card-modern p-3.5 sm:p-5 flex flex-col justify-between transition-colors ${
                   hasPdf ? 'hover:border-[var(--accent)]' : 'bg-[#F9FAF9]'
                 }`}
               >
                 <div>
                   <div className="flex items-center justify-between gap-2">
-                    <span className="font-mono-nums text-xs text-[#67716B]">
+                    <span className="font-mono-nums text-[11px] sm:text-xs text-[#67716B]">
                       {String(m.monthIndex + 1).padStart(2, '0')} / {m.year}
                     </span>
-                    <FileText className={`h-4 w-4 ${hasPdf ? 'accent-text' : 'text-[#B4BEB8]'}`} />
+                    <FileText className={`h-4 w-4 shrink-0 ${hasPdf ? 'accent-text' : 'text-[#B4BEB8]'}`} />
                   </div>
-                  <h3 className="mt-2 font-display text-xl font-semibold text-[#101613]">
+                  <h3 className="mt-1.5 sm:mt-2 font-display text-base sm:text-xl font-semibold text-[#101613] truncate">
                     {monthLabel}
                   </h3>
                   {hasPdf ? (
-                    <p className="mt-1 truncate text-xs text-[#525C56]">
+                    <p className="mt-1 truncate text-[11px] sm:text-xs text-[#525C56]">
                       {m.pdf!.fileName} · {formatFileSize(m.pdf!.sizeBytes)}
                     </p>
                   ) : (
-                    <p className="mt-1 text-xs text-[#79837D]">{t.pdfComingSoon}</p>
+                    <p className="mt-1 text-[11px] sm:text-xs text-[#79837D] leading-snug">{t.pdfComingSoon}</p>
                   )}
                 </div>
 
-                <div className="mt-5 pt-3 border-t border-[#ECEFED]">
+                <div className="mt-4 sm:mt-5 pt-2.5 sm:pt-3 border-t border-[#ECEFED]">
                   {hasPdf ? (
-                    <div className="flex items-center gap-2">
+                    <div className="flex items-center gap-1.5 sm:gap-2">
                       <button
                         type="button"
                         onClick={() => onPreviewPdf(m)}
-                        className="flex-1 inline-flex items-center justify-center gap-1.5 btn-outline-modern px-3 py-2 text-xs font-medium cursor-pointer"
+                        className="flex-1 inline-flex min-h-[38px] items-center justify-center gap-1.5 btn-outline-modern px-2 sm:px-3 py-2 text-xs font-medium cursor-pointer"
                       >
-                        <Eye className="h-3.5 w-3.5" />
-                        {t.viewBtn}
+                        <Eye className="h-3.5 w-3.5 shrink-0" />
+                        <span className="truncate">{t.viewBtn}</span>
                       </button>
                       <button
                         type="button"
                         onClick={() => handleDownload(m)}
                         aria-label={`${monthLabel} ${t.downloadBtn}`}
-                        className="inline-flex items-center justify-center btn-accent px-3 py-2 text-xs font-medium cursor-pointer"
+                        className="inline-flex min-h-[38px] min-w-[38px] items-center justify-center btn-accent px-2.5 sm:px-3 py-2 text-xs font-medium cursor-pointer shrink-0"
                       >
                         <Download className="h-3.5 w-3.5" />
                       </button>
                     </div>
                   ) : (
-                    <span className="block text-xs text-[#8A948E]">{t.notUploadedYet}</span>
+                    <span className="block text-[11px] sm:text-xs text-[#8A948E]">{t.notUploadedYet}</span>
                   )}
                 </div>
               </div>

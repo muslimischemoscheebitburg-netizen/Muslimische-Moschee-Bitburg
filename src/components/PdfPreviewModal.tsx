@@ -57,11 +57,11 @@ export const PdfPreviewModal: React.FC<PdfPreviewModalProps> = ({ lang, pdf, tit
       role="dialog"
       aria-modal="true"
       aria-label={title}
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 p-3 sm:p-6"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 p-2 sm:p-6"
       onClick={onClose}
     >
       <div
-        className="flex h-[90vh] w-full max-w-5xl flex-col overflow-hidden bg-white shadow-2xl"
+        className="flex h-[92dvh] w-full max-w-5xl flex-col overflow-hidden bg-white shadow-2xl"
         style={{ borderRadius: 'var(--radius-card)' }}
         onClick={(e) => e.stopPropagation()}
       >

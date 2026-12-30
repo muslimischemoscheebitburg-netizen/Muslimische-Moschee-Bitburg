@@ -11,7 +11,7 @@
     "lint": "tsc --noEmit",
     "cf:schema": "wrangler d1 execute bitburger-moschee-db --remote --file=./schema.sql",
     "cf:schema:local": "wrangler d1 execute bitburger-moschee-db --local --file=./schema.sql",
-    "cf:deploy": "npm run build && wrangler pages deploy dist"
+    "cf:deploy": "npm run build && wrangler deploy"
   },
   "dependencies": {
     "@google/genai": "^2.4.0",
