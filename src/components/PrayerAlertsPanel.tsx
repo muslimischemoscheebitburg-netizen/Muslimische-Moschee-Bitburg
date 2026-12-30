@@ -9,6 +9,7 @@ interface PrayerAlertsPanelProps {
   settings: PrayerAlertSettings;
   permission: NotificationPermission;
   notificationsSupported: boolean;
+  pushActive?: boolean;
   prayerList: Array<{ key: PrayerKey; label: string; timeText: string }>;
   nextPrayer: { key: PrayerKey; label: string; timeText: string; minsLeft: number; isTomorrow: boolean };
   isPlaying: boolean;
@@ -30,6 +31,7 @@ export const PrayerAlertsPanel: React.FC<PrayerAlertsPanelProps> = ({
   settings,
   permission,
   notificationsSupported,
+  pushActive,
   prayerList,
   nextPrayer,
   isPlaying,
@@ -109,9 +111,13 @@ export const PrayerAlertsPanel: React.FC<PrayerAlertsPanelProps> = ({
           {' · '}
           <span className="font-mono-nums accent-text">{countdownText}</span>
         </span>
-        {notificationsSupported && permission === 'denied' && (
+        {notificationsSupported && permission === 'denied' ? (
           <span className="text-xs font-medium text-amber-800">{t.alertPermissionHint}</span>
-        )}
+        ) : settings.enabled && pushActive ? (
+          <span className="text-xs font-medium accent-text">{t.alertPushActiveLabel}</span>
+        ) : settings.enabled ? (
+          <span className="text-xs font-medium text-[#67716B]">{t.alertPushFallbackLabel}</span>
+        ) : null}
       </div>
 
       {/* 5 Daily Prayers Individual On/Off Grid */}

@@ -1,6 +1,6 @@
 // Lean, Cloudflare-compatible Service Worker for Bitburger Moschee PWA
 // Bump CACHE_VERSION whenever you want to invalidate all cached assets.
-const CACHE_VERSION = 'bitburger-moschee-v3';
+const CACHE_VERSION = 'bitburger-moschee-v4';
 const STATIC_PRECACHE = [
   '/',
   '/index.html',
@@ -36,14 +36,85 @@ self.addEventListener('activate', (event) => {
   );
 });
 
+// Background Web Push: arrives even when the browser or PWA is completely closed
+self.addEventListener('push', (event) => {
+  let payload = {
+    title: 'Bitburger Moschee',
+    body: 'Gebets-Erinnerung',
+    tag: 'prayer-reminder',
+    url: '/#erinnerungen',
+    playSound: false,
+    prayerKey: '',
+    kind: 'exact',
+  };
+
+  if (event.data) {
+    try {
+      const parsed = event.data.json();
+      payload = { ...payload, ...parsed };
+    } catch {
+      try {
+        payload.body = event.data.text() || payload.body;
+      } catch {
+        // keep defaults
+      }
+    }
+  }
+
+  const options = {
+    body: payload.body,
+    icon: '/pwa-192x192.png',
+    badge: '/pwa-192x192.png',
+    tag: payload.tag || 'prayer-reminder',
+    renotify: true,
+    silent: !payload.playSound,
+    vibrate: payload.playSound ? [200, 100, 200] : undefined,
+    data: {
+      url: payload.url || '/#erinnerungen',
+      playSound: Boolean(payload.playSound),
+      prayerKey: payload.prayerKey || '',
+      kind: payload.kind || 'exact',
+    },
+  };
+
+  event.waitUntil(
+    (async () => {
+      await self.registration.showNotification(payload.title, options);
+      // If a window is currently open and the user opted into Adhan sound, trigger audio inside the app
+      if (payload.playSound) {
+        const clientList = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+        for (const client of clientList) {
+          client.postMessage({
+            type: 'PRAYER_PUSH_AUDIO',
+            kind: payload.kind,
+            prayerKey: payload.prayerKey,
+          });
+        }
+      }
+    })()
+  );
+});
+
 self.addEventListener('notificationclick', (event) => {
   event.notification.close();
+  const data = event.notification.data || {};
+  const targetUrl = data.url || '/#erinnerungen';
+
   event.waitUntil(
     self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clientList) => {
       for (const client of clientList) {
-        if ('focus' in client) return client.focus();
+        if ('focus' in client) {
+          if (data.playSound) {
+            client.postMessage({
+              type: 'PRAYER_PUSH_AUDIO',
+              kind: data.kind || 'exact',
+              prayerKey: data.prayerKey || '',
+            });
+          }
+          return client.focus();
+        }
       }
-      if (self.clients.openWindow) return self.clients.openWindow('/#erinnerungen');
+      if (self.clients.openWindow) return self.clients.openWindow(targetUrl);
       return undefined;
     })
   );

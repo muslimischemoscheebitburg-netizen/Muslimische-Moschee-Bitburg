@@ -11,6 +11,12 @@ import {
   stopAdhanAudio,
   subscribeAdhanPlaying,
 } from '../utils/adhanAudio';
+import {
+  apiGetVapidPublicKey,
+  apiRemovePushSubscription,
+  apiSavePushSubscription,
+  apiSendTestPush,
+} from '../utils/api';
 
 export type PrayerKey = 'fajr' | 'dhuhr' | 'asr' | 'maghrib' | 'isha';
 
@@ -43,6 +49,18 @@ const DEFAULT_SETTINGS: PrayerAlertSettings = {
     isha: true,
   },
 };
+
+function urlBase64ToUint8Array(base64Url: string): Uint8Array<ArrayBuffer> {
+  const padded = base64Url.replace(/-/g, '+').replace(/_/g, '/');
+  const padLen = (4 - (padded.length % 4)) % 4;
+  const raw = atob(padded + '='.repeat(padLen));
+  const buf = new ArrayBuffer(raw.length);
+  const out = new Uint8Array(buf);
+  for (let i = 0; i < raw.length; i++) {
+    out[i] = raw.charCodeAt(i);
+  }
+  return out;
+}
 
 function loadSettings(): PrayerAlertSettings {
   try {
@@ -163,6 +181,20 @@ async function showBrowserNotification(title: string, body: string, tag: string)
   }
 }
 
+async function getReadyServiceWorker(): Promise<ServiceWorkerRegistration | null> {
+  if (typeof window === 'undefined' || !('serviceWorker' in navigator)) return null;
+  try {
+    const existing = await navigator.serviceWorker.getRegistration('/');
+    if (existing) return existing;
+    if (import.meta.env.PROD) {
+      return await navigator.serviceWorker.register('/sw.js', { scope: '/' });
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
 export function usePrayerAlerts(lang: Lang, onNotify: (msg: string) => void) {
   const t = UI_TEXT[lang];
   const [settings, setSettings] = useState<PrayerAlertSettings>(() => loadSettings());
@@ -171,21 +203,122 @@ export function usePrayerAlerts(lang: Lang, onNotify: (msg: string) => void) {
     return Notification.permission;
   });
   const [isPlaying, setIsPlaying] = useState(false);
+  const [pushActive, setPushActive] = useState(false);
+  const [pushEndpoint, setPushEndpoint] = useState<string | null>(null);
   const [customFileName, setCustomFileName] = useState<string | null>(() => getCustomAdhanFileName());
   const [nowTick, setNowTick] = useState(() => Date.now());
   const lastToggleAtRef = useRef<number>(0);
 
   const notificationsSupported = typeof window !== 'undefined' && 'Notification' in window;
+  const pushSupported =
+    typeof window !== 'undefined' &&
+    'serviceWorker' in navigator &&
+    'PushManager' in window &&
+    notificationsSupported;
 
   useEffect(() => {
     return subscribeAdhanPlaying(setIsPlaying);
   }, []);
+
+  // Listen to Service Worker messages when a background push arrives while app is open
+  useEffect(() => {
+    if (typeof navigator === 'undefined' || !('serviceWorker' in navigator)) return;
+    const onMessage = (event: MessageEvent) => {
+      const data = event.data as { type?: string; kind?: string } | undefined;
+      if (data?.type !== 'PRAYER_PUSH_AUDIO') return;
+      if (!settings.playSound) return;
+      if (data.kind === 'pre') {
+        playPreReminderChime();
+      } else {
+        void playAdhanAudio();
+      }
+    };
+    navigator.serviceWorker.addEventListener('message', onMessage);
+    return () => navigator.serviceWorker.removeEventListener('message', onMessage);
+  }, [settings.playSound]);
 
   // Keep current day & countdown fresh
   useEffect(() => {
     const id = window.setInterval(() => setNowTick(Date.now()), 15000);
     return () => window.clearInterval(id);
   }, []);
+
+  const syncPushSubscription = useCallback(
+    async (targetSettings: PrayerAlertSettings, targetLang: Lang) => {
+      if (!pushSupported) {
+        setPushActive(false);
+        setPushEndpoint(null);
+        return false;
+      }
+
+      const reg = await getReadyServiceWorker();
+      if (!reg || !reg.pushManager) {
+        setPushActive(false);
+        setPushEndpoint(null);
+        return false;
+      }
+
+      // If notifications are disabled, unsubscribe cleanly on both browser and server
+      if (!targetSettings.enabled || Notification.permission !== 'granted') {
+        try {
+          const existing = await reg.pushManager.getSubscription();
+          if (existing) {
+            await apiRemovePushSubscription(existing.endpoint);
+            await existing.unsubscribe();
+          }
+        } catch {
+          // ignore
+        }
+        setPushActive(false);
+        setPushEndpoint(null);
+        return false;
+      }
+
+      const vapidPublicKey = await apiGetVapidPublicKey();
+      if (!vapidPublicKey) {
+        // Offline / local preview without Cloudflare D1 — foreground timer fallback stays active
+        setPushActive(false);
+        return false;
+      }
+
+      try {
+        let sub = await reg.pushManager.getSubscription();
+        if (!sub) {
+          sub = await reg.pushManager.subscribe({
+            userVisibleOnly: true,
+            applicationServerKey: urlBase64ToUint8Array(vapidPublicKey),
+          });
+        }
+        const ok = await apiSavePushSubscription({
+          subscription: sub.toJSON(),
+          lang: targetLang,
+          leadMinutes: targetSettings.leadMinutes,
+          notifyAtExact: targetSettings.notifyAtExact,
+          playSound: targetSettings.playSound,
+          prayers: targetSettings.prayers,
+        });
+        setPushActive(ok);
+        setPushEndpoint(ok ? sub.endpoint : null);
+        return ok;
+      } catch {
+        setPushActive(false);
+        return false;
+      }
+    },
+    [pushSupported]
+  );
+
+  // Re-sync device subscription whenever preferences or language change while enabled
+  useEffect(() => {
+    if (!settings.enabled || permission !== 'granted') {
+      if (pushActive && !settings.enabled) {
+        void syncPushSubscription(settings, lang);
+      }
+      return;
+    }
+    void syncPushSubscription(settings, lang);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [settings, lang, permission]);
 
   const todayTimes = useMemo(() => {
     return computeBitburgPrayerTimes(new Date(nowTick));
@@ -241,7 +374,6 @@ export function usePrayerAlerts(lang: Lang, onNotify: (msg: string) => void) {
   }, [isPlaying]);
 
   const requestPermissionAndEnable = useCallback(async () => {
-    // If sound is currently playing, immediately silence it on toggle
     if (isPlaying) {
       stopAdhanAudio();
     }
@@ -257,7 +389,9 @@ export function usePrayerAlerts(lang: Lang, onNotify: (msg: string) => void) {
 
     if (settings.enabled) {
       stopAdhanAudio();
-      updateSettings({ ...settings, consentDecided: true, enabled: false });
+      const next = { ...settings, consentDecided: true, enabled: false };
+      updateSettings(next);
+      void syncPushSubscription(next, lang);
       onNotify(t.alertToastOff);
       return;
     }
@@ -276,31 +410,34 @@ export function usePrayerAlerts(lang: Lang, onNotify: (msg: string) => void) {
       setPermission(Notification.permission);
     }
 
-    updateSettings({ ...settings, consentDecided: true, enabled: true });
+    const next = { ...settings, consentDecided: true, enabled: true };
+    updateSettings(next);
     onNotify(t.alertToastOn);
-  }, [isPlaying, settings, notificationsSupported, updateSettings, onNotify, t]);
+  }, [isPlaying, settings, notificationsSupported, updateSettings, syncPushSubscription, lang, onNotify, t]);
 
   const acceptConsent = useCallback(
     async (enableAdhan: boolean) => {
-      if (notificationsSupported && Notification.permission === 'default') {
+      let perm: NotificationPermission = notificationsSupported ? Notification.permission : 'denied';
+      if (notificationsSupported && perm === 'default') {
         try {
-          const result = await Notification.requestPermission();
-          setPermission(result);
-          if (result === 'denied') {
+          perm = await Notification.requestPermission();
+          setPermission(perm);
+          if (perm === 'denied') {
             onNotify(t.alertToastPermissionDenied);
           }
         } catch {
           // continue with in-app reminders
         }
       } else if (notificationsSupported) {
-        setPermission(Notification.permission);
+        setPermission(perm);
       }
-      updateSettings({
+      const next = {
         ...settings,
         consentDecided: true,
         enabled: true,
         playSound: enableAdhan,
-      });
+      };
+      updateSettings(next);
       onNotify(enableAdhan ? t.alertToastOn : t.alertToastSilentOn);
     },
     [notificationsSupported, settings, updateSettings, onNotify, t]
@@ -308,14 +445,16 @@ export function usePrayerAlerts(lang: Lang, onNotify: (msg: string) => void) {
 
   const declineConsent = useCallback(() => {
     stopAdhanAudio();
-    updateSettings({
+    const next = {
       ...settings,
       consentDecided: true,
       enabled: false,
       playSound: false,
-    });
+    };
+    updateSettings(next);
+    void syncPushSubscription(next, lang);
     onNotify(t.alertToastDeclined);
-  }, [settings, updateSettings, onNotify, t]);
+  }, [settings, updateSettings, syncPushSubscription, lang, onNotify, t]);
 
   const togglePrayer = useCallback(
     (key: PrayerKey) => {
@@ -352,8 +491,19 @@ export function usePrayerAlerts(lang: Lang, onNotify: (msg: string) => void) {
       .replace('{mins}', String(mins));
     onNotify(msg);
     if (settings.playSound) playPreReminderChime();
+
+    // If subscribed to real server Web Push, also send a real background push test
+    if (pushActive && pushEndpoint) {
+      const sent = await apiSendTestPush({
+        endpoint: pushEndpoint,
+        lang,
+        playSound: settings.playSound,
+      });
+      if (sent) return;
+    }
+
     await showBrowserNotification(t.alertPreTitle.replace('{prayer}', nextPrayer.label), msg, 'prayer-test-pre');
-  }, [settings.leadMinutes, settings.playSound, nextPrayer.label, t, onNotify]);
+  }, [settings.leadMinutes, settings.playSound, nextPrayer.label, pushActive, pushEndpoint, lang, t, onNotify]);
 
   const triggerTestAdhan = useCallback(async () => {
     if (isPlaying) {
@@ -394,7 +544,8 @@ export function usePrayerAlerts(lang: Lang, onNotify: (msg: string) => void) {
     onNotify(t.alertAudioRemoved);
   }, [onNotify, t]);
 
-  // Real-time scheduler: checks every 10s while app/PWA is open
+  // Foreground scheduler: always drives in-app toast & optional Adhan audio,
+  // and acts as OS notification fallback when server Web Push is not active.
   useEffect(() => {
     if (!settings.enabled) return;
 
@@ -421,7 +572,9 @@ export function usePrayerAlerts(lang: Lang, onNotify: (msg: string) => void) {
               .replace('{mins}', String(settings.leadMinutes));
             onNotify(body);
             if (settings.playSound) playPreReminderChime();
-            void showBrowserNotification(title, body, preId);
+            if (!pushActive) {
+              void showBrowserNotification(title, body, preId);
+            }
           }
         }
 
@@ -434,7 +587,9 @@ export function usePrayerAlerts(lang: Lang, onNotify: (msg: string) => void) {
             const body = t.alertExactBody.replace('{prayer}', label);
             onNotify(body);
             if (settings.playSound) void playAdhanAudio();
-            void showBrowserNotification(title, body, exactId);
+            if (!pushActive) {
+              void showBrowserNotification(title, body, exactId);
+            }
           }
         }
       }
@@ -450,12 +605,14 @@ export function usePrayerAlerts(lang: Lang, onNotify: (msg: string) => void) {
       window.clearInterval(timer);
       document.removeEventListener('visibilitychange', onVis);
     };
-  }, [settings, t, onNotify]);
+  }, [settings, t, onNotify, pushActive]);
 
   return {
     settings,
     permission,
     notificationsSupported,
+    pushSupported,
+    pushActive,
     prayerList,
     nextPrayer,
     isPlaying,

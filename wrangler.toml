@@ -14,6 +14,10 @@ run_worker_first = ["/api/*"]
 binding = "db"
 database_id = "f3be8c4b-0b81-4ef4-b2da-50ca7bed196e"
 
+# Jede Minute prüfen, ob für Bitburg eine Gebets-Benachrichtigung fällig ist (Background Web Push)
+[triggers]
+crons = ["* * * * *"]
+
 # Optional: R2 Bucket für Monats-PDFs, Dokumente & Fotos
 # Sobald du einen R2-Bucket angelegt hast, einkommentieren oder im Cloudflare Dashboard
 # unter "Settings -> Bindings" als Binding "FILES" verbinden.

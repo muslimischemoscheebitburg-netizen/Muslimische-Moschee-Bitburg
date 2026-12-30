@@ -71,3 +71,30 @@ CREATE TABLE IF NOT EXISTS rsvps (
 CREATE INDEX IF NOT EXISTS idx_rsvps_event_id ON rsvps(event_id);
 CREATE INDEX IF NOT EXISTS idx_inquiries_created_at ON inquiries(created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_sessions_expires_at ON admin_sessions(expires_at);
+
+-- Web Push (Hintergrund-Benachrichtigungen auch bei geschlossener App)
+CREATE TABLE IF NOT EXISTS push_vapid (
+  id INTEGER PRIMARY KEY CHECK (id = 1),
+  public_key TEXT NOT NULL,
+  private_jwk TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS push_subscriptions (
+  endpoint TEXT PRIMARY KEY,
+  p256dh TEXT NOT NULL,
+  auth TEXT NOT NULL,
+  lang TEXT NOT NULL DEFAULT 'de',
+  lead_minutes INTEGER NOT NULL DEFAULT 5,
+  notify_at_exact INTEGER NOT NULL DEFAULT 1,
+  prayers_json TEXT NOT NULL,
+  play_sound INTEGER NOT NULL DEFAULT 0,
+  updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS push_sent_log (
+  sent_key TEXT PRIMARY KEY,
+  sent_at INTEGER NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_push_sent_at ON push_sent_log(sent_at);

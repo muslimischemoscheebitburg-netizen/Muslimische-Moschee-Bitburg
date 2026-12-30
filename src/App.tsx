@@ -635,6 +635,7 @@ export function App() {
               settings={prayerAlerts.settings}
               permission={prayerAlerts.permission}
               notificationsSupported={prayerAlerts.notificationsSupported}
+              pushActive={prayerAlerts.pushActive}
               prayerList={prayerAlerts.prayerList}
               nextPrayer={prayerAlerts.nextPrayer}
               isPlaying={prayerAlerts.isPlaying}

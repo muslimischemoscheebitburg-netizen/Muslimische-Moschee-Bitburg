@@ -406,3 +406,66 @@ export async function downloadPdfAttachment(pdf: PdfAttachment): Promise<boolean
   URL.revokeObjectURL(objectUrl);
   return true;
 }
+
+// ── Background Web Push (works even when the web app / browser is closed) ──
+
+export async function apiGetVapidPublicKey(): Promise<string | null> {
+  try {
+    const res = await fetch('/api/push/public-key', { cache: 'no-store' });
+    if (!res.ok) return null;
+    const json = (await res.json()) as { ok?: boolean; publicKey?: string };
+    return json.ok && json.publicKey ? json.publicKey : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function apiSavePushSubscription(input: {
+  subscription: PushSubscriptionJSON;
+  lang: 'de' | 'en' | 'ar';
+  leadMinutes: 0 | 5 | 10 | 15;
+  notifyAtExact: boolean;
+  playSound: boolean;
+  prayers: Record<'fajr' | 'dhuhr' | 'asr' | 'maghrib' | 'isha', boolean>;
+}): Promise<boolean> {
+  try {
+    const res = await fetch('/api/push/subscribe', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(input),
+    });
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
+
+export async function apiRemovePushSubscription(endpoint: string): Promise<boolean> {
+  try {
+    const res = await fetch('/api/push/unsubscribe', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ endpoint }),
+    });
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
+
+export async function apiSendTestPush(input: {
+  endpoint: string;
+  lang: 'de' | 'en' | 'ar';
+  playSound: boolean;
+}): Promise<boolean> {
+  try {
+    const res = await fetch('/api/push/test', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(input),
+    });
+    return res.ok;
+  } catch {
+    return false;
+  }
+}

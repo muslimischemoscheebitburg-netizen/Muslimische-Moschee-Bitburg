@@ -1,5 +1,13 @@
 // Cloudflare Pages Function: /api/*
 // Zero-dependency backend using Cloudflare D1 (SQLite) + R2 (PDF & Image storage) + Web Crypto.
+import {
+  PUSH_COPY,
+  PUSH_SCHEMA_STATEMENTS,
+  PushLang,
+  getOrCreateVapidKeys,
+  isValidPushEndpoint,
+  sendWebPushNotification,
+} from './webPush';
 
 interface D1PreparedStatement {
   bind(...values: unknown[]): D1PreparedStatement;
@@ -34,6 +42,9 @@ interface Env {
   FILES?: R2Bucket;
   ADMIN_STEP1_PASSWORD?: string;
   ADMIN_STEP2_PASSWORD?: string;
+  VAPID_PUBLIC_KEY?: string;
+  VAPID_PRIVATE_KEY?: string;
+  VAPID_SUBJECT?: string;
 }
 
 interface PagesContext {
@@ -66,6 +77,7 @@ const SCHEMA_STATEMENTS = [
   `CREATE INDEX IF NOT EXISTS idx_rsvps_event_id ON rsvps(event_id)`,
   `CREATE INDEX IF NOT EXISTS idx_inquiries_created_at ON inquiries(created_at DESC)`,
   `CREATE INDEX IF NOT EXISTS idx_sessions_expires_at ON admin_sessions(expires_at)`,
+  ...PUSH_SCHEMA_STATEMENTS,
 ];
 
 let schemaInitialized = false;
@@ -595,6 +607,117 @@ export async function onRequest(context: PagesContext): Promise<Response> {
         .bind(eventId)
         .first<{ total: number }>();
       return json({ ok: true, total: Number(totalRow?.total) || 0 });
+    }
+
+    // ── PUBLIC: Web Push (Background prayer alerts even when closed) ───
+    if (method === 'GET' && route === '/push/public-key') {
+      const vapid = await getOrCreateVapidKeys(db, env);
+      return json({ ok: true, publicKey: vapid.publicKey });
+    }
+
+    if (method === 'POST' && route === '/push/subscribe') {
+      const body = await readJsonBody<{
+        subscription?: { endpoint?: string; keys?: { p256dh?: string; auth?: string } };
+        lang?: string;
+        leadMinutes?: number;
+        notifyAtExact?: boolean;
+        playSound?: boolean;
+        prayers?: Record<string, boolean>;
+      }>(request);
+
+      const endpoint = cleanText(body?.subscription?.endpoint, 1000);
+      const p256dh = cleanText(body?.subscription?.keys?.p256dh, 200);
+      const auth = cleanText(body?.subscription?.keys?.auth, 100);
+      if (!isValidPushEndpoint(endpoint) || p256dh.length < 40 || auth.length < 12) {
+        return json({ error: 'Invalid push subscription' }, 400);
+      }
+
+      const lang: PushLang = body?.lang === 'en' || body?.lang === 'ar' ? body.lang : 'de';
+      const leadRaw = Number(body?.leadMinutes);
+      const leadMinutes = leadRaw === 0 || leadRaw === 5 || leadRaw === 10 || leadRaw === 15 ? leadRaw : 5;
+      const notifyAtExact = body?.notifyAtExact === false ? 0 : 1;
+      const playSound = body?.playSound ? 1 : 0;
+      const pIn = body?.prayers ?? {};
+      const prayersObj = {
+        fajr: pIn.fajr !== false,
+        dhuhr: pIn.dhuhr !== false,
+        asr: pIn.asr !== false,
+        maghrib: pIn.maghrib !== false,
+        isha: pIn.isha !== false,
+      };
+
+      await db
+        .prepare(
+          'INSERT INTO push_subscriptions (endpoint, p256dh, auth, lang, lead_minutes, notify_at_exact, prayers_json, play_sound, updated_at) ' +
+            'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ' +
+            'ON CONFLICT(endpoint) DO UPDATE SET p256dh = excluded.p256dh, auth = excluded.auth, lang = excluded.lang, ' +
+            'lead_minutes = excluded.lead_minutes, notify_at_exact = excluded.notify_at_exact, prayers_json = excluded.prayers_json, ' +
+            'play_sound = excluded.play_sound, updated_at = excluded.updated_at'
+        )
+        .bind(
+          endpoint,
+          p256dh,
+          auth,
+          lang,
+          leadMinutes,
+          notifyAtExact,
+          JSON.stringify(prayersObj),
+          playSound,
+          new Date().toISOString()
+        )
+        .run();
+
+      return json({ ok: true });
+    }
+
+    if (method === 'POST' && route === '/push/unsubscribe') {
+      const body = await readJsonBody<{ endpoint?: string }>(request);
+      const endpoint = cleanText(body?.endpoint, 1000);
+      if (!isValidPushEndpoint(endpoint)) {
+        return json({ error: 'Invalid endpoint' }, 400);
+      }
+      await db.prepare('DELETE FROM push_subscriptions WHERE endpoint = ?').bind(endpoint).run();
+      return json({ ok: true });
+    }
+
+    if (method === 'POST' && route === '/push/test') {
+      const body = await readJsonBody<{ endpoint?: string; lang?: string; playSound?: boolean }>(request);
+      const endpoint = cleanText(body?.endpoint, 1000);
+      if (!isValidPushEndpoint(endpoint)) {
+        return json({ error: 'Invalid endpoint' }, 400);
+      }
+      const subRow = await db
+        .prepare('SELECT endpoint, p256dh, auth, lang, play_sound FROM push_subscriptions WHERE endpoint = ?')
+        .bind(endpoint)
+        .first<{ endpoint: string; p256dh: string; auth: string; lang: string; play_sound: number }>();
+      if (!subRow) {
+        return json({ error: 'Subscription not found' }, 404);
+      }
+      const lang: PushLang =
+        body?.lang === 'en' || body?.lang === 'ar'
+          ? body.lang
+          : subRow.lang === 'en' || subRow.lang === 'ar'
+            ? subRow.lang
+            : 'de';
+      const copy = PUSH_COPY[lang];
+      const vapid = await getOrCreateVapidKeys(db, env);
+      const result = await sendWebPushNotification(
+        { endpoint: subRow.endpoint, p256dh: subRow.p256dh, auth: subRow.auth },
+        {
+          title: copy.testTitle,
+          body: copy.testBody,
+          tag: 'prayer-push-test',
+          url: '/#erinnerungen',
+          playSound: body?.playSound !== undefined ? Boolean(body.playSound) : Boolean(subRow.play_sound),
+          prayerKey: 'test',
+          kind: 'test',
+        },
+        vapid
+      );
+      if (result.gone) {
+        await db.prepare('DELETE FROM push_subscriptions WHERE endpoint = ?').bind(endpoint).run();
+      }
+      return json({ ok: result.ok, status: result.status }, result.ok ? 200 : 502);
     }
 
     // ── AUTH: Status & One-Time First-Run Bootstrap ─────────────────────
