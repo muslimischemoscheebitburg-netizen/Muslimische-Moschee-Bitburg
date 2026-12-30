@@ -8,6 +8,7 @@ interface AssetsBinding {
 
 interface WorkerEnv {
   ASSETS: AssetsBinding;
+  db?: Parameters<typeof onRequest>[0]['env']['db'];
   DB?: Parameters<typeof onRequest>[0]['env']['DB'];
   FILES?: Parameters<typeof onRequest>[0]['env']['FILES'];
   ADMIN_STEP1_PASSWORD?: string;

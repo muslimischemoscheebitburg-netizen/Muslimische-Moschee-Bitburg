@@ -29,6 +29,7 @@ interface R2Bucket {
 }
 
 interface Env {
+  db?: D1Database;
   DB?: D1Database;
   FILES?: R2Bucket;
   ADMIN_STEP1_PASSWORD?: string;
@@ -311,7 +312,7 @@ async function getAdminAuthRow(db: D1Database): Promise<AdminAuthRow | null> {
 
 export async function onRequest(context: PagesContext): Promise<Response> {
   const { request, env } = context;
-  const db = env.DB;
+  const db = env.db ?? env.DB;
   const url = new URL(request.url);
   const pathParam = context.params.path;
   const segments = Array.isArray(pathParam)
@@ -334,7 +335,7 @@ export async function onRequest(context: PagesContext): Promise<Response> {
 
   if (!db) {
     return json(
-      { error: 'Cloudflare D1 binding "DB" is not configured yet.' },
+      { error: 'Cloudflare D1 binding "db" is not configured yet.' },
       503
     );
   }
