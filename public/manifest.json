@@ -1,0 +1,33 @@
+{
+  "id": "/",
+  "name": "Bitburger Moschee",
+  "short_name": "Moschee",
+  "description": "Gebetspläne (PDF), Freitagsgebet, Hausordnung, Moschee-Schule, Veranstaltungen und Kontakt — auf Deutsch, Englisch und Arabisch.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "lang": "de",
+  "theme_color": "#071B15",
+  "background_color": "#071B15",
+  "icons": [
+    {
+      "src": "/pwa-192x192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/pwa-512x512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/pwa-maskable-512x512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ]
+}

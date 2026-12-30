@@ -397,14 +397,14 @@ export const SearchOverlay: React.FC<SearchOverlayProps> = ({
               />
             </div>
             {errorMsg && <p className="text-sm font-medium text-red-700">{errorMsg}</p>}
-            <div className="flex items-center gap-3 pt-1">
-              <button type="submit" disabled={checking} className="flex-1 btn-accent px-5 py-3 text-sm font-semibold cursor-pointer">
+            <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5 sm:gap-3 pt-1">
+              <button type="submit" disabled={checking} className="flex-1 btn-accent min-h-[46px] px-5 py-3 text-sm font-semibold cursor-pointer whitespace-nowrap">
                 {t.cfSetupBtn}
               </button>
               <button
                 type="button"
                 onClick={() => { setStep('search'); setErrorMsg(''); }}
-                className="btn-outline-modern px-4 py-3 text-sm font-medium cursor-pointer"
+                className="btn-outline-modern min-h-[46px] px-4 py-3 text-sm font-medium cursor-pointer"
               >
                 {t.backBtn}
               </button>

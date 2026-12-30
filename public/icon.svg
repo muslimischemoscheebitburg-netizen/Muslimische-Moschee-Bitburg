@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#0B3025" />
+      <stop offset="100%" stop-color="#061812" />
+    </linearGradient>
+    <linearGradient id="gold" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#EAD296" />
+      <stop offset="100%" stop-color="#B99242" />
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" rx="96" fill="url(#bg)" />
+  <rect x="28" y="28" width="456" height="456" rx="76" fill="none" stroke="url(#gold)" stroke-opacity="0.35" stroke-width="6" />
+  <!-- Mosque dome & silhouette -->
+  <path d="M132 344 V290 C132 232 184 188 256 154 C328 188 380 232 380 290 V344 Z" fill="url(#gold)" />
+  <!-- Inner pointed arch -->
+  <path d="M214 344 V286 C214 256 232 236 256 220 C280 236 298 256 298 286 V344 Z" fill="#071B15" />
+  <!-- Base plinth -->
+  <rect x="112" y="344" width="288" height="22" rx="8" fill="url(#gold)" />
+  <!-- Crescent finial -->
+  <circle cx="256" cy="116" r="24" fill="url(#gold)" />
+  <circle cx="265" cy="110" r="19" fill="#09241C" />
+</svg>

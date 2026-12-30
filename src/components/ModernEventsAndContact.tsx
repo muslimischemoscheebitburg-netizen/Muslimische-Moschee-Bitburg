@@ -33,6 +33,7 @@ import {
   SiteContentOverrides,
 } from '../types';
 import { ResilientImage } from './ResilientImage';
+import { PWAInstallButton } from './PWAInstallButton';
 
 const BITBURG_COORDS = new Coordinates(49.9675, 6.526);
 
@@ -748,6 +749,7 @@ export const ModernFooter: React.FC<{
           <button type="button" onClick={() => onOpenLegal('datenschutz')} className="hover:text-[#101613] cursor-pointer">
             {t.tabDatenschutz}
           </button>
+          <PWAInstallButton lang={lang} variant="footer" />
         </div>
       </div>
       <div className="border-t border-[#ECEFED] py-4 px-5 sm:px-8">

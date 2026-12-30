@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { Menu, Search, X } from 'lucide-react';
 import { UI_TEXT } from '../i18n/translations';
 import { Lang } from '../types';
+import { PWAInstallButton } from './PWAInstallButton';
 
 interface ModernHeaderProps {
   siteName: string;
@@ -84,6 +85,8 @@ export const ModernHeader: React.FC<ModernHeaderProps> = ({
             ))}
           </div>
 
+          <PWAInstallButton lang={lang} variant="header" />
+
           <button
             type="button"
             onClick={onOpenSearch}
@@ -120,17 +123,20 @@ export const ModernHeader: React.FC<ModernHeaderProps> = ({
               </a>
             ))}
           </div>
-          <button
-            type="button"
-            onClick={() => {
-              setMobileOpen(false);
-              onOpenSearch();
-            }}
-            className="mt-3 w-full inline-flex items-center justify-center gap-2 btn-accent min-h-[46px] px-4 py-2.5 text-sm font-semibold cursor-pointer"
-          >
-            <Search className="h-4 w-4" />
-            {t.searchBtn}
-          </button>
+          <div className="mt-3 space-y-2">
+            <button
+              type="button"
+              onClick={() => {
+                setMobileOpen(false);
+                onOpenSearch();
+              }}
+              className="w-full inline-flex items-center justify-center gap-2 btn-accent min-h-[46px] px-4 py-2.5 text-sm font-semibold cursor-pointer"
+            >
+              <Search className="h-4 w-4" />
+              {t.searchBtn}
+            </button>
+            <PWAInstallButton lang={lang} variant="drawer" />
+          </div>
         </nav>
       )}
     </header>

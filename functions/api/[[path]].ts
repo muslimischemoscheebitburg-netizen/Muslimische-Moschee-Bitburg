@@ -47,10 +47,33 @@ const MAX_IMAGE_BYTES = 5 * 1024 * 1024; // 5 MB
 const MAX_JSON_BYTES = 2 * 1024 * 1024; // 2 MB
 const CHALLENGE_TTL_MS = 5 * 60 * 1000; // 5 min
 const SESSION_TTL_MS = 12 * 60 * 60 * 1000; // 12 h
-const PBKDF2_ITERATIONS = 100000;
+const PBKDF2_ITERATIONS = 50000;
 const AUTH_WINDOW_MS = 15 * 60 * 1000;
 const AUTH_LOCK_MS = 10 * 60 * 1000;
 const AUTH_MAX_FAILURES = 8;
+
+const SCHEMA_STATEMENTS = [
+  `CREATE TABLE IF NOT EXISTS site_state (id TEXT PRIMARY KEY, json TEXT NOT NULL, updated_at TEXT NOT NULL)`,
+  `CREATE TABLE IF NOT EXISTS admin_auth (id INTEGER PRIMARY KEY CHECK (id = 1), step1_salt TEXT NOT NULL, step1_hash TEXT NOT NULL, step2_salt TEXT NOT NULL, step2_hash TEXT NOT NULL, updated_at TEXT NOT NULL)`,
+  `CREATE TABLE IF NOT EXISTS admin_sessions (token_hash TEXT PRIMARY KEY, kind TEXT NOT NULL CHECK (kind IN ('challenge', 'session')), expires_at INTEGER NOT NULL, created_at INTEGER NOT NULL)`,
+  `CREATE TABLE IF NOT EXISTS auth_attempts (ip_key TEXT PRIMARY KEY, failures INTEGER NOT NULL DEFAULT 0, locked_until INTEGER NOT NULL DEFAULT 0, updated_at INTEGER NOT NULL)`,
+  `CREATE TABLE IF NOT EXISTS files_meta (id TEXT PRIMARY KEY, r2_key TEXT NOT NULL UNIQUE, file_name TEXT NOT NULL, content_type TEXT NOT NULL, size_bytes INTEGER NOT NULL, created_at TEXT NOT NULL)`,
+  `CREATE TABLE IF NOT EXISTS inquiries (id TEXT PRIMARY KEY, subject TEXT NOT NULL, name TEXT NOT NULL, email TEXT NOT NULL, phone TEXT NOT NULL DEFAULT '', message TEXT NOT NULL, created_at TEXT NOT NULL, resolved INTEGER NOT NULL DEFAULT 0)`,
+  `CREATE TABLE IF NOT EXISTS rsvps (id TEXT PRIMARY KEY, event_id TEXT NOT NULL, name TEXT NOT NULL, email TEXT NOT NULL, guests INTEGER NOT NULL DEFAULT 1, created_at TEXT NOT NULL)`,
+  `CREATE INDEX IF NOT EXISTS idx_rsvps_event_id ON rsvps(event_id)`,
+  `CREATE INDEX IF NOT EXISTS idx_inquiries_created_at ON inquiries(created_at DESC)`,
+  `CREATE INDEX IF NOT EXISTS idx_sessions_expires_at ON admin_sessions(expires_at)`,
+];
+
+let schemaInitialized = false;
+
+async function ensureSchema(db: D1Database): Promise<void> {
+  if (schemaInitialized) return;
+  for (const sql of SCHEMA_STATEMENTS) {
+    await db.prepare(sql).run();
+  }
+  schemaInitialized = true;
+}
 
 const ALLOWED_MIME_TYPES = new Set([
   'application/pdf',
@@ -127,10 +150,11 @@ async function hashPasswordPbkdf2(password: string, saltHex: string): Promise<st
     ['deriveBits']
   );
   const saltBytes = fromHex(saltHex);
+  const saltBuffer = new Uint8Array(saltBytes).buffer;
   const derived = await crypto.subtle.deriveBits(
     {
       name: 'PBKDF2',
-      salt: saltBytes.buffer as ArrayBuffer,
+      salt: saltBuffer,
       iterations: PBKDF2_ITERATIONS,
       hash: 'SHA-256',
     },
@@ -341,6 +365,8 @@ export async function onRequest(context: PagesContext): Promise<Response> {
   }
 
   try {
+    await ensureSchema(db);
+
     // ── PUBLIC: Site config + aggregate RSVP counts ─────────────────────
     if (method === 'GET' && route === '/site') {
       const stateRow = await db
@@ -534,7 +560,8 @@ export async function onRequest(context: PagesContext): Promise<Response> {
         .bind(salt1, hash1, salt2, hash2, updatedAt)
         .run();
 
-      if (!result.meta?.changes) {
+      const inserted = await getAdminAuthRow(db);
+      if (!inserted || (result.meta && result.meta.changes === 0)) {
         return json({ error: 'Admin passwords have already been initialized.' }, 409);
       }
 
@@ -870,7 +897,15 @@ export async function onRequest(context: PagesContext): Promise<Response> {
 
     return json({ error: 'Not found' }, 404);
   } catch (err) {
-    console.error('Cloudflare API error:', err instanceof Error ? err.message : 'unknown');
-    return json({ error: 'Internal server error' }, 500);
+    const msg = err instanceof Error ? err.message : 'unknown';
+    console.error('Cloudflare API error:', msg);
+    if (msg.toLowerCase().includes('no such table')) {
+      schemaInitialized = false;
+      return json(
+        { error: 'Datenbank-Tabellen fehlen noch. Bitte Seite neu laden oder schema.sql in D1 ausführen.' },
+        500
+      );
+    }
+    return json({ error: 'Serverfehler beim Speichern. Bitte prüfe die D1-Verbindung in Cloudflare.' }, 500);
   }
 }
