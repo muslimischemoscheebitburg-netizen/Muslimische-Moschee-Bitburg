@@ -1,0 +1,127 @@
+import React, { useState } from 'react';
+import { Menu, Search, X } from 'lucide-react';
+import { UI_TEXT } from '../i18n/translations';
+import { Lang } from '../types';
+
+interface ModernHeaderProps {
+  siteName: string;
+  lang: Lang;
+  onChangeLang: (lang: Lang) => void;
+  showSchool: boolean;
+  showEvents: boolean;
+  onOpenSearch: () => void;
+}
+
+const LANG_OPTIONS: Array<{ id: Lang; label: string; aria: string }> = [
+  { id: 'de', label: 'DE', aria: 'Deutsch' },
+  { id: 'en', label: 'EN', aria: 'English' },
+  { id: 'ar', label: 'ع', aria: 'العربية' },
+];
+
+export const ModernHeader: React.FC<ModernHeaderProps> = ({
+  siteName,
+  lang,
+  onChangeLang,
+  showSchool,
+  showEvents,
+  onOpenSearch,
+}) => {
+  const [mobileOpen, setMobileOpen] = useState(false);
+  const t = UI_TEXT[lang];
+
+  const navLinks = [
+    { href: '#gebetsplan', label: t.navPrayer },
+    { href: '#dokumente', label: t.navDocs },
+    ...(showSchool ? [{ href: '#schule', label: t.navSchool }] : []),
+    ...(showEvents ? [{ href: '#kalender', label: t.navEvents }] : []),
+    { href: '#kontakt', label: t.navContact },
+  ];
+
+  return (
+    <header className="sticky top-0 z-40 border-b border-[#E1E6E3] bg-white/95 backdrop-blur-md">
+      <div className="mx-auto flex h-16 max-w-6xl items-center justify-between gap-4 sm:gap-8 px-4 sm:px-8">
+        <a
+          href="#top"
+          className="font-display text-lg sm:text-xl font-bold tracking-tight text-[#101613] whitespace-nowrap shrink-0"
+        >
+          {siteName}
+        </a>
+
+        <nav aria-label="Main navigation" className="hidden lg:flex items-center gap-7">
+          {navLinks.map((link) => (
+            <a
+              key={link.href}
+              href={link.href}
+              className="text-sm font-medium text-[#525C56] hover:text-[var(--accent)] transition-colors whitespace-nowrap shrink-0"
+            >
+              {link.label}
+            </a>
+          ))}
+        </nav>
+
+        <div className="flex items-center gap-2 shrink-0">
+          {/* Sleek Language Switcher DE | EN | ع */}
+          <div
+            role="group"
+            aria-label="Language"
+            className="inline-flex items-center rounded-lg border border-[#D8DFDB] bg-[#F4F6F5] p-0.5"
+          >
+            {LANG_OPTIONS.map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                onClick={() => onChangeLang(opt.id)}
+                aria-label={opt.aria}
+                aria-pressed={lang === opt.id}
+                className={`px-2 py-1 text-xs font-semibold rounded-md transition-colors cursor-pointer whitespace-nowrap ${
+                  lang === opt.id
+                    ? 'bg-[#071B15] text-white'
+                    : 'text-[#525C56] hover:text-[#101613]'
+                }`}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
+
+          <button
+            type="button"
+            onClick={onOpenSearch}
+            className="inline-flex items-center gap-1.5 btn-outline-modern px-3 py-1.5 text-sm font-medium cursor-pointer whitespace-nowrap shrink-0"
+            aria-label={t.searchBtn}
+          >
+            <Search className="h-4 w-4 text-[#525C56]" />
+            <span className="hidden sm:inline">{t.searchBtn}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setMobileOpen((prev) => !prev)}
+            aria-label={mobileOpen ? t.menuClose : t.menuOpen}
+            aria-expanded={mobileOpen}
+            className="inline-flex lg:hidden h-9 w-9 items-center justify-center rounded-lg border border-[#D2D9D5] text-[#101613] hover:bg-[#F4F6F5] cursor-pointer"
+          >
+            {mobileOpen ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}
+          </button>
+        </div>
+      </div>
+
+      {mobileOpen && (
+        <nav className="lg:hidden border-t border-[#E1E6E3] bg-white px-5 py-3">
+          <div className="flex flex-col divide-y divide-[#EEF1EF]">
+            {navLinks.map((link) => (
+              <a
+                key={link.href}
+                href={link.href}
+                onClick={() => setMobileOpen(false)}
+                className="py-3 text-base font-medium text-[#101613] hover:text-[var(--accent)]"
+              >
+                {link.label}
+              </a>
+            ))}
+          </div>
+        </nav>
+      )}
+    </header>
+  );
+};

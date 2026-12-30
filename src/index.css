@@ -1,0 +1,122 @@
+@import "tailwindcss";
+
+:root {
+  --accent: #0D5C43;
+  --accent-hover: #094532;
+  --accent-soft: #E9F3EE;
+  --dark-surface: #071B15;
+  --gold: #C4A052;
+  --gold-soft: #F7F1E2;
+  --radius-card: 14px;
+  --radius-btn: 8px;
+  --font-display: "Bricolage Grotesque", "Plus Jakarta Sans", sans-serif;
+  --font-body: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, monospace;
+  --font-arabic-display: "Amiri", "IBM Plex Sans Arabic", serif;
+  --font-arabic-body: "IBM Plex Sans Arabic", "Plus Jakarta Sans", sans-serif;
+}
+
+@layer base {
+  html {
+    scroll-behavior: smooth;
+    font-family: var(--font-body);
+    background-color: #F5F6F4;
+    color: #101613;
+  }
+
+  html[lang="ar"] {
+    font-family: var(--font-arabic-body);
+  }
+
+  h1, h2, h3, .font-display {
+    font-family: var(--font-display);
+    text-wrap: balance;
+  }
+
+  html[lang="ar"] h1,
+  html[lang="ar"] h2,
+  html[lang="ar"] h3,
+  html[lang="ar"] .font-display {
+    font-family: var(--font-arabic-body);
+    letter-spacing: 0 !important;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+}
+
+.font-quran {
+  font-family: var(--font-arabic-display);
+  line-height: 2;
+}
+
+.font-mono-nums {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.btn-accent {
+  background-color: var(--accent);
+  color: #FFFFFF;
+  border-radius: var(--radius-btn);
+  transition: background-color 180ms ease, transform 160ms ease;
+}
+
+.btn-accent:hover {
+  background-color: var(--accent-hover);
+}
+
+.btn-outline-modern {
+  border: 1px solid #D2D9D5;
+  background-color: #FFFFFF;
+  color: #101613;
+  border-radius: var(--radius-btn);
+  transition: border-color 180ms ease, background-color 180ms ease;
+}
+
+.btn-outline-modern:hover {
+  border-color: var(--accent);
+  background-color: var(--accent-soft);
+}
+
+.card-modern {
+  background-color: #FFFFFF;
+  border: 1px solid #E1E6E3;
+  border-radius: var(--radius-card);
+  box-shadow: 0 1px 2px rgba(7, 27, 21, 0.03);
+}
+
+.accent-text {
+  color: var(--accent);
+}
+
+.accent-bg-soft {
+  background-color: var(--accent-soft);
+}
+
+.gold-text {
+  color: var(--gold);
+}
+
+.subtle-pattern {
+  background-image:
+    radial-gradient(circle at 2px 2px, rgba(196, 160, 82, 0.14) 1px, transparent 0);
+  background-size: 28px 28px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

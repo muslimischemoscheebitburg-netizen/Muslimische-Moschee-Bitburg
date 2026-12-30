@@ -1,0 +1,659 @@
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { ArrowRight, X } from 'lucide-react';
+import { AdminDashboard } from './components/AdminDashboard';
+import { DocumentsAndSchoolSection } from './components/DocumentsAndSchoolSection';
+import {
+  ModernContactSection,
+  ModernDonationModal,
+  ModernEventsSection,
+  ModernFooter,
+  ModernLegalModal,
+  QiblaAndGallerySection,
+} from './components/ModernEventsAndContact';
+import { ModernHeader } from './components/ModernHeader';
+import { PdfPreviewModal } from './components/PdfPreviewModal';
+import { PrayerPdfSection } from './components/PrayerPdfSection';
+import { QuranVersesBand } from './components/QuranVersesBand';
+import { ResilientImage } from './components/ResilientImage';
+import { SearchOverlay } from './components/SearchAndAdminAuth';
+import { ACCENT_PRESETS, createInitialSiteData } from './data/defaults';
+import { MONTH_NAMES, UI_TEXT } from './i18n/translations';
+import {
+  AdminAuthHashes,
+  ContactInquiry,
+  EventRsvp,
+  Lang,
+  LegalTab,
+  MonthlyPrayerPdf,
+  MosqueDocument,
+  MosqueSiteData,
+  PdfAttachment,
+} from './types';
+import {
+  apiAdminDeleteInquiry,
+  apiAdminLoadData,
+  apiAdminReset,
+  apiAdminSaveSite,
+  apiAdminToggleInquiry,
+  apiAuthLogout,
+  apiCancelRsvp,
+  apiLoadPublicSite,
+  apiSubmitInquiry,
+  apiSubmitRsvp,
+  AuthMode,
+  checkCloudflareStatus,
+} from './utils/api';
+import {
+  clearAllBinaryFiles,
+  getActiveKhutbaInfo,
+  loadAuthHashes,
+  loadLang,
+  loadSiteData,
+  saveAuthHashes,
+  saveLang,
+  saveSiteData,
+} from './utils/storage';
+
+function darkenHex(hex: string, pct = 0.16): string {
+  const clean = hex.replace('#', '');
+  if (clean.length !== 6) return hex;
+  const r = Math.max(0, Math.floor(parseInt(clean.slice(0, 2), 16) * (1 - pct)));
+  const g = Math.max(0, Math.floor(parseInt(clean.slice(2, 4), 16) * (1 - pct)));
+  const b = Math.max(0, Math.floor(parseInt(clean.slice(4, 6), 16) * (1 - pct)));
+  return `#${r.toString(16).padStart(2, '0')}${g.toString(16).padStart(2, '0')}${b.toString(16).padStart(2, '0')}`;
+}
+
+export function App() {
+  const [lang, setLangState] = useState<Lang>(() => loadLang());
+  const [siteData, setSiteData] = useState<MosqueSiteData>(() =>
+    loadSiteData(createInitialSiteData())
+  );
+  const [authHashes, setAuthHashes] = useState<AdminAuthHashes>(() => loadAuthHashes());
+
+  const [cloudOnline, setCloudOnline] = useState(false);
+  const [hasR2, setHasR2] = useState(false);
+  const [authMode, setAuthMode] = useState<AuthMode>('setup');
+  const saveTimerRef = useRef<number | null>(null);
+
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [adminUnlocked, setAdminUnlocked] = useState(false);
+  const [activeDoc, setActiveDoc] = useState<MosqueDocument | null>(null);
+  const [pdfPreview, setPdfPreview] = useState<{ pdf: PdfAttachment; title: string } | null>(null);
+  const [contactSubject, setContactSubject] = useState('');
+  const [donateOpen, setDonateOpen] = useState(false);
+  const [legalTab, setLegalTab] = useState<LegalTab | null>(null);
+  const [toast, setToast] = useState<string | null>(null);
+
+  const t = UI_TEXT[lang];
+
+  const setLang = (next: Lang) => {
+    setLangState(next);
+    saveLang(next);
+  };
+
+  const notify = useCallback((msg: string) => setToast(msg), []);
+
+  // Detect Cloudflare Pages D1/R2 backend on startup
+  useEffect(() => {
+    let active = true;
+    checkCloudflareStatus().then(async (status) => {
+      if (!active || !status.online) return;
+      setCloudOnline(true);
+      setHasR2(status.hasR2);
+      setAuthMode(status.authMode);
+      if (status.authUpdatedAt) {
+        setAuthHashes((prev) => ({ ...prev, updatedAt: status.authUpdatedAt ?? prev.updatedAt }));
+      }
+      try {
+        const pub = await apiLoadPublicSite();
+        if (!active) return;
+        const fallback = createInitialSiteData();
+        setSiteData((prev) => {
+          const base = pub.site ? { ...fallback, ...pub.site, inquiries: [], rsvps: [] } : prev;
+          return {
+            ...base,
+            events: base.events.map((ev) => ({
+              ...ev,
+              initialRegistrations:
+                pub.rsvpCounts[ev.id] !== undefined
+                  ? pub.rsvpCounts[ev.id]
+                  : ev.initialRegistrations,
+            })),
+          };
+        });
+      } catch {
+        // Keep defaults if DB has not been seeded yet
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!toast) return;
+    const tm = window.setTimeout(() => setToast(null), 4000);
+    return () => window.clearTimeout(tm);
+  }, [toast]);
+
+  // Apply language, RTL direction & live Admin Design CSS variables
+  useEffect(() => {
+    const root = document.documentElement;
+    root.lang = lang;
+    root.dir = lang === 'ar' ? 'rtl' : 'ltr';
+
+    const preset = ACCENT_PRESETS[siteData.design.accentPreset] ?? ACCENT_PRESETS.emerald;
+    const accent = siteData.design.useCustomAccent ? siteData.design.customAccentHex : preset.primary;
+    const hover = siteData.design.useCustomAccent ? darkenHex(accent, 0.18) : preset.hover;
+    const soft = siteData.design.useCustomAccent ? `${accent}14` : preset.soft;
+
+    root.style.setProperty('--accent', accent);
+    root.style.setProperty('--accent-hover', hover);
+    root.style.setProperty('--accent-soft', soft);
+    root.style.setProperty('--dark-surface', preset.darkSurface);
+
+    const cardRadius =
+      siteData.design.radius === 'sharp' ? '2px' : siteData.design.radius === 'soft' ? '22px' : '14px';
+    const btnRadius =
+      siteData.design.radius === 'sharp' ? '2px' : siteData.design.radius === 'soft' ? '999px' : '8px';
+    root.style.setProperty('--radius-card', cardRadius);
+    root.style.setProperty('--radius-btn', btnRadius);
+
+    const fontMap = {
+      grotesk: '"Bricolage Grotesque", "Plus Jakarta Sans", sans-serif',
+      geometric: '"Outfit", "Plus Jakarta Sans", sans-serif',
+      editorial: '"Cormorant Garamond", Georgia, serif',
+    };
+    root.style.setProperty('--font-display', fontMap[siteData.design.font]);
+
+    const titleName = siteData.overrides.name || t.siteName;
+    document.title = `${titleName} — ${t.navPrayer}, ${t.navDocs}`;
+  }, [lang, siteData.design, siteData.overrides.name, t.siteName, t.navPrayer, t.navDocs]);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setSearchOpen(false);
+        setActiveDoc(null);
+        setPdfPreview(null);
+        setDonateOpen(false);
+        setLegalTab(null);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
+
+  const updateSiteData = (next: MosqueSiteData) => {
+    setSiteData(next);
+    if (cloudOnline && adminUnlocked) {
+      if (saveTimerRef.current) window.clearTimeout(saveTimerRef.current);
+      saveTimerRef.current = window.setTimeout(() => {
+        apiAdminSaveSite(next).catch(() => notify(t.cfSaveErr));
+      }, 350);
+    } else if (!cloudOnline) {
+      saveSiteData(next);
+    }
+  };
+
+  const updateAuth = (next: AdminAuthHashes) => {
+    setAuthHashes(next);
+    if (!cloudOnline) saveAuthHashes(next);
+  };
+
+  const handleToggleInquiry = async (id: string, resolved: boolean) => {
+    const next = {
+      ...siteData,
+      inquiries: siteData.inquiries.map((x) => (x.id === id ? { ...x, resolved } : x)),
+    };
+    setSiteData(next);
+    if (cloudOnline) {
+      await apiAdminToggleInquiry(id, resolved).catch(() => notify(t.cfSaveErr));
+    } else {
+      saveSiteData(next);
+    }
+  };
+
+  const handleDeleteInquiry = async (id: string) => {
+    const next = {
+      ...siteData,
+      inquiries: siteData.inquiries.filter((x) => x.id !== id),
+    };
+    setSiteData(next);
+    if (cloudOnline) {
+      await apiAdminDeleteInquiry(id).catch(() => notify(t.cfSaveErr));
+    } else {
+      saveSiteData(next);
+    }
+  };
+
+  const handleSaveInquiry = async (inq: ContactInquiry) => {
+    if (cloudOnline) {
+      try {
+        await apiSubmitInquiry({
+          subject: inq.subject,
+          name: inq.name,
+          email: inq.email,
+          phone: inq.phone,
+          message: inq.message,
+        });
+      } catch {
+        notify(t.cfSaveErr);
+      }
+      return;
+    }
+    updateSiteData({ ...siteData, inquiries: [inq, ...siteData.inquiries] });
+  };
+
+  const handleSaveRsvp = async (rsvp: EventRsvp) => {
+    if (cloudOnline) {
+      try {
+        const res = await apiSubmitRsvp({
+          eventId: rsvp.eventId,
+          name: rsvp.name,
+          email: rsvp.email,
+          guests: rsvp.guests,
+        });
+        setSiteData((prev) => ({
+          ...prev,
+          rsvps: [...prev.rsvps.filter((r) => r.eventId !== rsvp.eventId), rsvp],
+          events: prev.events.map((ev) =>
+            ev.id === rsvp.eventId ? { ...ev, initialRegistrations: res.total } : ev
+          ),
+        }));
+      } catch {
+        notify(t.cfSaveErr);
+      }
+      return;
+    }
+    updateSiteData({
+      ...siteData,
+      rsvps: [...siteData.rsvps.filter((r) => r.eventId !== rsvp.eventId), rsvp],
+    });
+  };
+
+  const handleCancelRsvp = async (eventId: string) => {
+    const own = siteData.rsvps.find((r) => r.eventId === eventId);
+    if (cloudOnline && own) {
+      try {
+        const res = await apiCancelRsvp(eventId, own.email);
+        setSiteData((prev) => ({
+          ...prev,
+          rsvps: prev.rsvps.filter((r) => r.eventId !== eventId),
+          events: prev.events.map((ev) =>
+            ev.id === eventId ? { ...ev, initialRegistrations: res.total } : ev
+          ),
+        }));
+      } catch {
+        notify(t.cfSaveErr);
+      }
+      return;
+    }
+    updateSiteData({ ...siteData, rsvps: siteData.rsvps.filter((r) => r.eventId !== eventId) });
+  };
+
+  const handleUnlockAdmin = async (newAuthMode?: AuthMode) => {
+    if (newAuthMode) setAuthMode(newAuthMode);
+    if (cloudOnline) {
+      try {
+        const adminData = await apiAdminLoadData();
+        const fallback = createInitialSiteData();
+        setSiteData({
+          ...(adminData.site ? { ...fallback, ...adminData.site } : siteData),
+          inquiries: adminData.inquiries,
+          rsvps: adminData.rsvps,
+        });
+      } catch {
+        notify(t.cfSaveErr);
+      }
+    }
+    setAdminUnlocked(true);
+    notify(t.toastAdminWelcome);
+  };
+
+  const handleResetAll = async () => {
+    if (cloudOnline) {
+      try {
+        await apiAdminReset();
+        const fresh = createInitialSiteData();
+        setSiteData({ ...fresh, inquiries: siteData.inquiries, rsvps: siteData.rsvps });
+        notify(t.toastResetDone);
+      } catch {
+        notify(t.cfSaveErr);
+      }
+      return;
+    }
+    await clearAllBinaryFiles();
+    const fresh = createInitialSiteData();
+    updateSiteData(fresh);
+    notify(t.toastResetDone);
+  };
+
+  const handlePreviewMonthPdf = (m: MonthlyPrayerPdf) => {
+    if (!m.pdf) return;
+    setPdfPreview({
+      pdf: m.pdf,
+      title: `${MONTH_NAMES[lang][m.monthIndex]} ${m.year} — ${t.navPrayer}`,
+    });
+  };
+
+  const siteName = siteData.overrides.name || t.siteName;
+  const street = siteData.overrides.street || t.street;
+  const postalCity = siteData.overrides.postalCity || t.postalCity;
+  const activeKhutba = getActiveKhutbaInfo(siteData.khutba);
+  const uploadedCount = siteData.monthlyPdfs.filter((m) => m.pdf !== null).length;
+
+  if (adminUnlocked) {
+    return (
+      <>
+        <AdminDashboard
+          lang={lang}
+          onChangeLang={setLang}
+          cloudOnline={cloudOnline}
+          hasR2={hasR2}
+          authMode={authMode}
+          data={siteData}
+          authHashes={authHashes}
+          onUpdateData={updateSiteData}
+          onUpdateAuth={updateAuth}
+          onToggleInquiry={handleToggleInquiry}
+          onDeleteInquiry={handleDeleteInquiry}
+          onPreviewPdf={(pdf, title) => setPdfPreview({ pdf, title })}
+          onResetAll={handleResetAll}
+          onLogout={() => {
+            if (cloudOnline) void apiAuthLogout();
+            setAdminUnlocked(false);
+            notify(t.toastAdminExit);
+          }}
+          onNotify={notify}
+        />
+        <PdfPreviewModal
+          lang={lang}
+          pdf={pdfPreview?.pdf ?? null}
+          title={pdfPreview?.title ?? ''}
+          onClose={() => setPdfPreview(null)}
+        />
+        {toast && (
+          <div role="status" aria-live="polite" className="fixed bottom-5 end-5 z-50 flex items-center gap-3 rounded-lg bg-[#071B15] px-4 py-3 text-sm text-white shadow-xl">
+            <span>{toast}</span>
+            <button type="button" onClick={() => setToast(null)} className="text-white/70 hover:text-white cursor-pointer">
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+        )}
+      </>
+    );
+  }
+
+  const isLightHero = siteData.design.heroMode === 'light';
+
+  return (
+    <div id="top" className="min-h-screen bg-[#F5F6F4] text-[#101613] flex flex-col">
+      <ModernHeader
+        siteName={siteName}
+        lang={lang}
+        onChangeLang={setLang}
+        showSchool={siteData.design.showSchoolSection}
+        showEvents={siteData.design.showEventsSection}
+        onOpenSearch={() => setSearchOpen(true)}
+      />
+
+      {siteData.design.showAnnouncementBar && (
+        <div
+          className="border-b border-white/10 text-white"
+          style={{ backgroundColor: 'var(--dark-surface)' }}
+        >
+          <div className="mx-auto max-w-6xl px-5 sm:px-8 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs sm:text-sm">
+            <p className="text-white/90">
+              {siteData.overrides.announcementText || t.announcementDefault}
+            </p>
+            <span className="font-mono-nums text-[#D8BC79] shrink-0">
+              {t.khutbaTitle}: {activeKhutba.activeTime} ({activeKhutba.isSummer ? t.seasonSummerShort : t.seasonWinterShort})
+            </span>
+          </div>
+        </div>
+      )}
+
+      <main className="flex-1">
+        {/* PRESTIGIOUS FULL-BLEED ARCHITECTURAL HERO */}
+        <section className={`relative overflow-hidden ${isLightHero ? 'bg-white text-[#101613]' : 'bg-[#071B15] text-white'}`}>
+          {!isLightHero && (
+            <>
+              <ResilientImage
+                src={siteData.media.heroImage}
+                alt={siteName}
+                className="absolute inset-0 h-full w-full object-cover object-center"
+                fallbackTitle={siteName}
+              />
+              <div
+                aria-hidden="true"
+                className="absolute inset-0 bg-gradient-to-t from-[#061812]/94 via-[#071D16]/62 to-[#061812]/42"
+              />
+            </>
+          )}
+
+          <div className="relative z-10 mx-auto max-w-5xl px-5 sm:px-8 pt-20 pb-14 sm:pt-28 sm:pb-20 text-center">
+            <p
+              dir="rtl"
+              lang="ar"
+              className={`font-quran text-xl sm:text-2xl ${
+                isLightHero ? 'accent-text' : 'text-[#E3C98C]'
+              }`}
+            >
+              {t.bismillah}
+            </p>
+
+            <p
+              className={`mt-4 text-xs sm:text-sm font-semibold uppercase tracking-[0.16em] ${
+                isLightHero ? 'text-[#5E6862]' : 'text-[#D8BC79]'
+              }`}
+            >
+              {siteData.overrides.heroKicker || t.heroKicker}
+            </p>
+
+            <h1 className="mx-auto mt-4 max-w-4xl font-display text-[clamp(2.25rem,5vw,4.1rem)] font-bold leading-[1.08] tracking-tight">
+              {siteData.overrides.heroHeadline || t.heroHeadline}
+            </h1>
+
+            <p
+              className={`mx-auto mt-6 max-w-2xl text-base sm:text-lg leading-relaxed ${
+                isLightHero ? 'text-[#525C56]' : 'text-white/85'
+              }`}
+            >
+              {siteData.overrides.heroSubtitle || t.heroSubtitle}
+            </p>
+
+            <div className="mt-9 flex flex-wrap items-center justify-center gap-3.5">
+              <a
+                href="#gebetsplan"
+                className={`inline-flex items-center gap-2 px-7 py-3.5 text-sm font-semibold transition-colors ${
+                  isLightHero ? 'btn-accent' : 'bg-[#F7F1E2] text-[#071B15] hover:bg-white'
+                }`}
+                style={{ borderRadius: 'var(--radius-btn)' }}
+              >
+                {t.heroPrimaryCta}
+                <ArrowRight className="h-4 w-4" />
+              </a>
+              <a
+                href="#dokumente"
+                className={`inline-flex items-center px-7 py-3.5 text-sm font-medium border transition-colors ${
+                  isLightHero
+                    ? 'border-[#D2D9D5] text-[#101613] hover:bg-[#F4F6F5]'
+                    : 'border-white/35 bg-white/5 text-white hover:bg-white/15'
+                }`}
+                style={{ borderRadius: 'var(--radius-btn)' }}
+              >
+                {t.heroSecondaryCta}
+              </a>
+            </div>
+          </div>
+
+          {/* Grounded Architectural Info Ribbon */}
+          <div
+            className={`relative z-10 border-t ${
+              isLightHero
+                ? 'border-[#E1E6E3] bg-[#F8FAF9]'
+                : 'border-white/15 bg-[#05140F]/85 backdrop-blur-md'
+            }`}
+          >
+            <div className="mx-auto max-w-6xl px-5 sm:px-8 py-4 grid grid-cols-2 lg:grid-cols-4 gap-4 text-start">
+              <div>
+                <p className={`text-[11px] uppercase tracking-wider ${isLightHero ? 'text-[#67716B]' : 'text-white/60'}`}>
+                  {t.statKhutbaLabel}
+                </p>
+                <p className="mt-0.5 font-mono-nums text-base sm:text-lg font-semibold">
+                  {activeKhutba.activeTime} · {activeKhutba.isSummer ? t.seasonSummerShort : t.seasonWinterShort}
+                </p>
+              </div>
+              <div>
+                <p className={`text-[11px] uppercase tracking-wider ${isLightHero ? 'text-[#67716B]' : 'text-white/60'}`}>
+                  {t.statPdfsLabel} {siteData.khutba.sheetsYear}
+                </p>
+                <p className="mt-0.5 font-mono-nums text-base sm:text-lg font-semibold">
+                  {uploadedCount} / 12 {t.pdfsUnit}
+                </p>
+              </div>
+              <div>
+                <p className={`text-[11px] uppercase tracking-wider ${isLightHero ? 'text-[#67716B]' : 'text-white/60'}`}>
+                  {t.statDocsLabel}
+                </p>
+                <p className="mt-0.5 font-mono-nums text-base sm:text-lg font-semibold">
+                  {siteData.documents.length} {t.docsUnit}
+                </p>
+              </div>
+              <div>
+                <p className={`text-[11px] uppercase tracking-wider ${isLightHero ? 'text-[#67716B]' : 'text-white/60'}`}>
+                  {t.statAddressLabel}
+                </p>
+                <p className="mt-0.5 text-sm sm:text-base font-medium truncate">
+                  {street}, {postalCity}
+                </p>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        {/* AUTHENTIC QURAN VERSES BAND (Mercy, Kindness, Respect) */}
+        {siteData.design.showVersesSection && <QuranVersesBand lang={lang} />}
+
+        {/* 12 Monthly PDFs & Seasonal Friday Prayer (Khutba) */}
+        <PrayerPdfSection
+          lang={lang}
+          khutba={siteData.khutba}
+          monthlyPdfs={siteData.monthlyPdfs}
+          onPreviewPdf={handlePreviewMonthPdf}
+          onNotify={notify}
+        />
+
+        {/* Hausordnung, Rules, Articles, Forms & Mosque School */}
+        <DocumentsAndSchoolSection
+          lang={lang}
+          overrides={siteData.overrides}
+          schoolImage={siteData.media.schoolImage}
+          showSchoolSection={siteData.design.showSchoolSection}
+          documents={siteData.documents}
+          activeDocument={activeDoc}
+          onSelectDocument={setActiveDoc}
+          onPreviewPdf={(pdf, title) => setPdfPreview({ pdf, title })}
+          onRequestContact={(subj) => {
+            setContactSubject(subj);
+            document.getElementById('kontakt')?.scrollIntoView({ behavior: 'smooth' });
+          }}
+          onNotify={notify}
+        />
+
+        {/* Events */}
+        {siteData.design.showEventsSection && (
+          <ModernEventsSection
+            lang={lang}
+            events={siteData.events}
+            rsvps={siteData.rsvps}
+            siteName={siteName}
+            address={`${street}, ${postalCity}`}
+            onSaveRsvp={handleSaveRsvp}
+            onCancelRsvp={handleCancelRsvp}
+            onNotify={notify}
+          />
+        )}
+
+        {/* Gallery, Qibla & Location */}
+        <QiblaAndGallerySection
+          lang={lang}
+          overrides={siteData.overrides}
+          communityImage={siteData.media.communityImage}
+          architectureImage={siteData.media.architectureImage}
+          showGallery={siteData.design.showGalleryStrip}
+          showQibla={siteData.design.showQiblaSection}
+          onNotify={notify}
+        />
+
+        {/* Contact */}
+        <ModernContactSection
+          lang={lang}
+          overrides={siteData.overrides}
+          prefillSubject={contactSubject}
+          onSaveInquiry={handleSaveInquiry}
+          onNotify={notify}
+        />
+      </main>
+
+      <ModernFooter
+        lang={lang}
+        overrides={siteData.overrides}
+        onOpenDonate={() => setDonateOpen(true)}
+        onOpenLegal={(tab) => setLegalTab(tab)}
+      />
+
+      <SearchOverlay
+        lang={lang}
+        open={searchOpen}
+        onClose={() => setSearchOpen(false)}
+        cloudOnline={cloudOnline}
+        authMode={authMode}
+        authHashes={authHashes}
+        documents={siteData.documents}
+        events={siteData.events}
+        monthlyPdfs={siteData.monthlyPdfs}
+        onUnlockAdmin={handleUnlockAdmin}
+        onSelectDocument={(doc) => setActiveDoc(doc)}
+        onSelectPdf={handlePreviewMonthPdf}
+        onJumpToEvents={() => document.getElementById('kalender')?.scrollIntoView({ behavior: 'smooth' })}
+      />
+
+      <PdfPreviewModal
+        lang={lang}
+        pdf={pdfPreview?.pdf ?? null}
+        title={pdfPreview?.title ?? ''}
+        onClose={() => setPdfPreview(null)}
+      />
+
+      <ModernDonationModal
+        lang={lang}
+        open={donateOpen}
+        overrides={siteData.overrides}
+        purposes={siteData.donationPurposes}
+        onClose={() => setDonateOpen(false)}
+        onNotify={notify}
+      />
+
+      <ModernLegalModal
+        lang={lang}
+        tab={legalTab}
+        overrides={siteData.overrides}
+        onChangeTab={(tb) => setLegalTab(tb)}
+        onClose={() => setLegalTab(null)}
+      />
+
+      {toast && (
+        <div role="status" aria-live="polite" className="fixed bottom-5 end-5 z-50 flex items-center gap-3 rounded-lg bg-[#071B15] px-4 py-3 text-sm text-white shadow-xl">
+          <span>{toast}</span>
+          <button type="button" onClick={() => setToast(null)} aria-label={t.closeLabel} className="text-white/70 hover:text-white cursor-pointer">
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+export default App;

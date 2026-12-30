@@ -1,0 +1,875 @@
+// Cloudflare Pages Function: /api/*
+// Zero-dependency backend using Cloudflare D1 (SQLite) + R2 (PDF & Image storage) + Web Crypto.
+
+interface D1PreparedStatement {
+  bind(...values: unknown[]): D1PreparedStatement;
+  first<T = Record<string, unknown>>(colName?: string): Promise<T | null>;
+  all<T = Record<string, unknown>>(): Promise<{ results?: T[] }>;
+  run(): Promise<{ success: boolean; meta?: { changes?: number } }>;
+}
+
+interface D1Database {
+  prepare(query: string): D1PreparedStatement;
+}
+
+interface R2ObjectBody {
+  body: ReadableStream | null;
+  httpMetadata?: { contentType?: string };
+  size: number;
+}
+
+interface R2Bucket {
+  put(
+    key: string,
+    value: ArrayBuffer | Uint8Array | ReadableStream | string,
+    options?: { httpMetadata?: { contentType?: string } }
+  ): Promise<unknown>;
+  get(key: string): Promise<R2ObjectBody | null>;
+  delete(key: string | string[]): Promise<void>;
+}
+
+interface Env {
+  DB?: D1Database;
+  FILES?: R2Bucket;
+  ADMIN_STEP1_PASSWORD?: string;
+  ADMIN_STEP2_PASSWORD?: string;
+}
+
+interface PagesContext {
+  request: Request;
+  env: Env;
+  params: { path?: string[] | string };
+}
+
+const MAX_PDF_BYTES = 25 * 1024 * 1024; // 25 MB
+const MAX_IMAGE_BYTES = 5 * 1024 * 1024; // 5 MB
+const MAX_JSON_BYTES = 2 * 1024 * 1024; // 2 MB
+const CHALLENGE_TTL_MS = 5 * 60 * 1000; // 5 min
+const SESSION_TTL_MS = 12 * 60 * 60 * 1000; // 12 h
+const PBKDF2_ITERATIONS = 100000;
+const AUTH_WINDOW_MS = 15 * 60 * 1000;
+const AUTH_LOCK_MS = 10 * 60 * 1000;
+const AUTH_MAX_FAILURES = 8;
+
+const ALLOWED_MIME_TYPES = new Set([
+  'application/pdf',
+  'image/jpeg',
+  'image/png',
+  'image/webp',
+]);
+
+const SAFE_ID_RE = /^[a-zA-Z0-9_-]{4,96}$/;
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+function json(data: unknown, status = 200): Response {
+  return new Response(JSON.stringify(data), {
+    status,
+    headers: {
+      'Content-Type': 'application/json; charset=utf-8',
+      'Cache-Control': 'no-store',
+      'X-Content-Type-Options': 'nosniff',
+    },
+  });
+}
+
+function toHex(bytes: Uint8Array): string {
+  return Array.from(bytes)
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('');
+}
+
+function fromHex(hex: string): Uint8Array {
+  const clean = hex.trim();
+  const out = new Uint8Array(Math.floor(clean.length / 2));
+  for (let i = 0; i < out.length; i++) {
+    out[i] = parseInt(clean.slice(i * 2, i * 2 + 2), 16) || 0;
+  }
+  return out;
+}
+
+function randomHex(byteLength = 32): string {
+  const buf = new Uint8Array(byteLength);
+  crypto.getRandomValues(buf);
+  return toHex(buf);
+}
+
+function randomId(prefix: string): string {
+  return `${prefix}-${randomHex(8)}`;
+}
+
+async function sha256Hex(input: string): Promise<string> {
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(input));
+  return toHex(new Uint8Array(digest));
+}
+
+function timingSafeEqualBytes(a: Uint8Array, b: Uint8Array): boolean {
+  const len = Math.max(a.length, b.length);
+  let diff = a.length ^ b.length;
+  for (let i = 0; i < len; i++) {
+    diff |= (a[i] ?? 0) ^ (b[i] ?? 0);
+  }
+  return diff === 0;
+}
+
+async function timingSafeEqualString(a: string, b: string): Promise<boolean> {
+  const ha = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(a)));
+  const hb = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(b)));
+  return timingSafeEqualBytes(ha, hb);
+}
+
+async function hashPasswordPbkdf2(password: string, saltHex: string): Promise<string> {
+  const key = await crypto.subtle.importKey(
+    'raw',
+    new TextEncoder().encode(password.trim()),
+    'PBKDF2',
+    false,
+    ['deriveBits']
+  );
+  const saltBytes = fromHex(saltHex);
+  const derived = await crypto.subtle.deriveBits(
+    {
+      name: 'PBKDF2',
+      salt: saltBytes.buffer as ArrayBuffer,
+      iterations: PBKDF2_ITERATIONS,
+      hash: 'SHA-256',
+    },
+    key,
+    256
+  );
+  return toHex(new Uint8Array(derived));
+}
+
+async function verifyPasswordPbkdf2(
+  password: string,
+  saltHex: string,
+  expectedHashHex: string
+): Promise<boolean> {
+  if (!password.trim() || !saltHex || !expectedHashHex) return false;
+  const actual = await hashPasswordPbkdf2(password, saltHex);
+  return timingSafeEqualBytes(fromHex(actual), fromHex(expectedHashHex));
+}
+
+function getBearerToken(request: Request): string | null {
+  const header = request.headers.get('Authorization') ?? '';
+  if (!header.startsWith('Bearer ')) return null;
+  const token = header.slice(7).trim();
+  return token.length >= 16 ? token : null;
+}
+
+function cleanText(value: unknown, maxLen: number): string {
+  if (typeof value !== 'string') return '';
+  return value.trim().slice(0, maxLen);
+}
+
+function sanitizeFileName(name: string): string {
+  const base = name.split(/[/\\]/).pop() ?? 'file';
+  return base.replace(/[\r\n"<>:|?*]/g, '_').slice(0, 120) || 'file';
+}
+
+function detectFileMime(bytes: Uint8Array): string | null {
+  if (bytes.length < 12) return null;
+  // PDF: %PDF-
+  if (
+    bytes[0] === 0x25 &&
+    bytes[1] === 0x50 &&
+    bytes[2] === 0x44 &&
+    bytes[3] === 0x46 &&
+    bytes[4] === 0x2d
+  ) {
+    return 'application/pdf';
+  }
+  // PNG: 89 50 4E 47 0D 0A 1A 0A
+  if (
+    bytes[0] === 0x89 &&
+    bytes[1] === 0x50 &&
+    bytes[2] === 0x4e &&
+    bytes[3] === 0x47
+  ) {
+    return 'image/png';
+  }
+  // JPEG: FF D8 FF
+  if (bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) {
+    return 'image/jpeg';
+  }
+  // WebP: RIFF....WEBP
+  if (
+    bytes[0] === 0x52 &&
+    bytes[1] === 0x49 &&
+    bytes[2] === 0x46 &&
+    bytes[3] === 0x46 &&
+    bytes[8] === 0x57 &&
+    bytes[9] === 0x45 &&
+    bytes[10] === 0x42 &&
+    bytes[11] === 0x50
+  ) {
+    return 'image/webp';
+  }
+  return null;
+}
+
+async function readJsonBody<T>(request: Request): Promise<T | null> {
+  const lenHeader = Number(request.headers.get('Content-Length') ?? '0');
+  if (lenHeader > MAX_JSON_BYTES) return null;
+  try {
+    const raw = await request.text();
+    if (raw.length > MAX_JSON_BYTES) return null;
+    return JSON.parse(raw) as T;
+  } catch {
+    return null;
+  }
+}
+
+async function getIpKey(request: Request): Promise<string> {
+  const ip = request.headers.get('CF-Connecting-IP') ?? 'local';
+  return sha256Hex(`bitburg-moschee:${ip}`);
+}
+
+async function isRateLimited(db: D1Database, ipKey: string): Promise<boolean> {
+  const row = await db
+    .prepare('SELECT locked_until FROM auth_attempts WHERE ip_key = ?')
+    .bind(ipKey)
+    .first<{ locked_until: number }>();
+  return Boolean(row && row.locked_until > Date.now());
+}
+
+async function recordAuthFailure(db: D1Database, ipKey: string): Promise<void> {
+  const now = Date.now();
+  const row = await db
+    .prepare('SELECT failures, updated_at FROM auth_attempts WHERE ip_key = ?')
+    .bind(ipKey)
+    .first<{ failures: number; updated_at: number }>();
+  const withinWindow = row && now - row.updated_at < AUTH_WINDOW_MS;
+  const failures = withinWindow ? row.failures + 1 : 1;
+  const lockedUntil = failures >= AUTH_MAX_FAILURES ? now + AUTH_LOCK_MS : 0;
+  await db
+    .prepare(
+      'INSERT INTO auth_attempts (ip_key, failures, locked_until, updated_at) VALUES (?, ?, ?, ?) ' +
+        'ON CONFLICT(ip_key) DO UPDATE SET failures = excluded.failures, locked_until = excluded.locked_until, updated_at = excluded.updated_at'
+    )
+    .bind(ipKey, failures, lockedUntil, now)
+    .run();
+}
+
+async function clearAuthFailures(db: D1Database, ipKey: string): Promise<void> {
+  await db.prepare('DELETE FROM auth_attempts WHERE ip_key = ?').bind(ipKey).run();
+}
+
+async function createToken(
+  db: D1Database,
+  kind: 'challenge' | 'session',
+  ttlMs: number
+): Promise<string> {
+  const now = Date.now();
+  await db.prepare('DELETE FROM admin_sessions WHERE expires_at < ?').bind(now).run();
+  const token = randomHex(32);
+  const tokenHash = await sha256Hex(token);
+  await db
+    .prepare('INSERT INTO admin_sessions (token_hash, kind, expires_at, created_at) VALUES (?, ?, ?, ?)')
+    .bind(tokenHash, kind, now + ttlMs, now)
+    .run();
+  return token;
+}
+
+async function verifySessionToken(
+  db: D1Database,
+  token: string | null,
+  expectedKind: 'challenge' | 'session'
+): Promise<string | null> {
+  if (!token) return null;
+  const tokenHash = await sha256Hex(token);
+  const row = await db
+    .prepare('SELECT token_hash, expires_at, kind FROM admin_sessions WHERE token_hash = ?')
+    .bind(tokenHash)
+    .first<{ token_hash: string; expires_at: number; kind: string }>();
+  if (!row || row.kind !== expectedKind || row.expires_at < Date.now()) {
+    return null;
+  }
+  return tokenHash;
+}
+
+function getEnvPasswords(env: Env): { step1: string; step2: string; active: boolean } {
+  const step1 = (env.ADMIN_STEP1_PASSWORD ?? '').trim();
+  const step2 = (env.ADMIN_STEP2_PASSWORD ?? '').trim();
+  return { step1, step2, active: step1.length > 0 && step2.length > 0 };
+}
+
+interface AdminAuthRow {
+  step1_salt: string;
+  step1_hash: string;
+  step2_salt: string;
+  step2_hash: string;
+  updated_at: string;
+}
+
+async function getAdminAuthRow(db: D1Database): Promise<AdminAuthRow | null> {
+  return db
+    .prepare(
+      'SELECT step1_salt, step1_hash, step2_salt, step2_hash, updated_at FROM admin_auth WHERE id = 1'
+    )
+    .first<AdminAuthRow>();
+}
+
+export async function onRequest(context: PagesContext): Promise<Response> {
+  const { request, env } = context;
+  const db = env.DB;
+  const url = new URL(request.url);
+  const pathParam = context.params.path;
+  const segments = Array.isArray(pathParam)
+    ? pathParam.filter(Boolean)
+    : typeof pathParam === 'string'
+      ? pathParam.split('/').filter(Boolean)
+      : url.pathname.replace(/^\/api\/?/, '').split('/').filter(Boolean);
+
+  const method = request.method.toUpperCase();
+  const route = `/${segments.join('/')}`;
+
+  if (method === 'GET' && route === '/health') {
+    return json({
+      ok: true,
+      backend: 'cloudflare',
+      hasDb: Boolean(db),
+      hasR2: Boolean(env.FILES),
+    });
+  }
+
+  if (!db) {
+    return json(
+      { error: 'Cloudflare D1 binding "DB" is not configured yet.' },
+      503
+    );
+  }
+
+  try {
+    // ── PUBLIC: Site config + aggregate RSVP counts ─────────────────────
+    if (method === 'GET' && route === '/site') {
+      const stateRow = await db
+        .prepare('SELECT json, updated_at FROM site_state WHERE id = ?')
+        .bind('main')
+        .first<{ json: string; updated_at: string }>();
+
+      const countRows = await db
+        .prepare('SELECT event_id, COALESCE(SUM(guests), 0) AS total FROM rsvps GROUP BY event_id')
+        .all<{ event_id: string; total: number }>();
+
+      const rsvpCounts: Record<string, number> = {};
+      for (const r of countRows.results ?? []) {
+        rsvpCounts[r.event_id] = Number(r.total) || 0;
+      }
+
+      let site: unknown = null;
+      if (stateRow?.json) {
+        try {
+          site = JSON.parse(stateRow.json);
+        } catch {
+          site = null;
+        }
+      }
+
+      return json({ site, updatedAt: stateRow?.updated_at ?? null, rsvpCounts });
+    }
+
+    // ── PUBLIC: Serve PDF / image from R2 ───────────────────────────────
+    if (method === 'GET' && segments[0] === 'files' && segments[1] && segments.length === 2) {
+      const fileId = segments[1];
+      if (!SAFE_ID_RE.test(fileId) || !env.FILES) {
+        return json({ error: 'File not found' }, 404);
+      }
+      const meta = await db
+        .prepare('SELECT r2_key, file_name, content_type FROM files_meta WHERE id = ?')
+        .bind(fileId)
+        .first<{ r2_key: string; file_name: string; content_type: string }>();
+      if (!meta || !ALLOWED_MIME_TYPES.has(meta.content_type)) {
+        return json({ error: 'File not found' }, 404);
+      }
+      const obj = await env.FILES.get(meta.r2_key);
+      if (!obj || !obj.body) {
+        return json({ error: 'File not found' }, 404);
+      }
+      const safeName = sanitizeFileName(meta.file_name);
+      const isDownload = url.searchParams.get('download') === '1';
+      return new Response(obj.body, {
+        status: 200,
+        headers: {
+          'Content-Type': meta.content_type,
+          'Content-Disposition': `${isDownload ? 'attachment' : 'inline'}; filename="${safeName}"`,
+          'X-Content-Type-Options': 'nosniff',
+          'Cache-Control': 'public, max-age=3600',
+        },
+      });
+    }
+
+    // ── PUBLIC: Contact inquiry submission ──────────────────────────────
+    if (method === 'POST' && route === '/inquiries') {
+      const body = await readJsonBody<{
+        subject?: string;
+        name?: string;
+        email?: string;
+        phone?: string;
+        message?: string;
+      }>(request);
+      if (!body) return json({ error: 'Invalid request body' }, 400);
+
+      const subject = cleanText(body.subject, 120);
+      const name = cleanText(body.name, 120);
+      const email = cleanText(body.email, 180);
+      const phone = cleanText(body.phone, 50);
+      const message = cleanText(body.message, 4000);
+
+      if (!name || !EMAIL_RE.test(email) || message.length < 3) {
+        return json({ error: 'Invalid contact fields' }, 400);
+      }
+
+      const id = randomId('inq');
+      const createdAt = new Date().toISOString();
+      await db
+        .prepare(
+          'INSERT INTO inquiries (id, subject, name, email, phone, message, created_at, resolved) VALUES (?, ?, ?, ?, ?, ?, ?, 0)'
+        )
+        .bind(id, subject || 'Anfrage', name, email, phone, message, createdAt)
+        .run();
+
+      return json({ ok: true, id, createdAt }, 201);
+    }
+
+    // ── PUBLIC: Event RSVP creation ─────────────────────────────────────
+    if (method === 'POST' && route === '/rsvps') {
+      const body = await readJsonBody<{
+        eventId?: string;
+        name?: string;
+        email?: string;
+        guests?: number;
+      }>(request);
+      if (!body) return json({ error: 'Invalid request body' }, 400);
+
+      const eventId = cleanText(body.eventId, 100);
+      const name = cleanText(body.name, 120);
+      const email = cleanText(body.email, 180);
+      const guests = Math.min(20, Math.max(1, Math.floor(Number(body.guests) || 1)));
+
+      if (!SAFE_ID_RE.test(eventId) || !name || !EMAIL_RE.test(email)) {
+        return json({ error: 'Invalid RSVP fields' }, 400);
+      }
+
+      const id = randomId('rsvp');
+      const createdAt = new Date().toISOString();
+      await db
+        .prepare('DELETE FROM rsvps WHERE event_id = ? AND lower(email) = lower(?)')
+        .bind(eventId, email)
+        .run();
+      await db
+        .prepare(
+          'INSERT INTO rsvps (id, event_id, name, email, guests, created_at) VALUES (?, ?, ?, ?, ?, ?)'
+        )
+        .bind(id, eventId, name, email, guests, createdAt)
+        .run();
+
+      const totalRow = await db
+        .prepare('SELECT COALESCE(SUM(guests), 0) AS total FROM rsvps WHERE event_id = ?')
+        .bind(eventId)
+        .first<{ total: number }>();
+
+      return json({ ok: true, id, eventId, guests, createdAt, total: Number(totalRow?.total) || 0 }, 201);
+    }
+
+    // ── PUBLIC/ADMIN: Cancel own RSVP by email ──────────────────────────
+    if (method === 'DELETE' && segments[0] === 'rsvps' && segments[1] && segments.length === 2) {
+      const eventId = segments[1];
+      if (!SAFE_ID_RE.test(eventId)) return json({ error: 'Invalid event id' }, 400);
+      const body = await readJsonBody<{ email?: string }>(request);
+      const email = cleanText(body?.email ?? url.searchParams.get('email') ?? '', 180);
+      if (!EMAIL_RE.test(email)) {
+        return json({ error: 'Matching email required' }, 400);
+      }
+      await db
+        .prepare('DELETE FROM rsvps WHERE event_id = ? AND lower(email) = lower(?)')
+        .bind(eventId, email)
+        .run();
+      const totalRow = await db
+        .prepare('SELECT COALESCE(SUM(guests), 0) AS total FROM rsvps WHERE event_id = ?')
+        .bind(eventId)
+        .first<{ total: number }>();
+      return json({ ok: true, total: Number(totalRow?.total) || 0 });
+    }
+
+    // ── AUTH: Status & One-Time First-Run Bootstrap ─────────────────────
+    if (method === 'GET' && route === '/auth/status') {
+      const envPw = getEnvPasswords(env);
+      if (envPw.active) {
+        return json({ configured: true, mode: 'env', updatedAt: null });
+      }
+      const row = await getAdminAuthRow(db);
+      if (row) {
+        return json({ configured: true, mode: 'db', updatedAt: row.updated_at });
+      }
+      return json({ configured: false, mode: 'setup', updatedAt: null });
+    }
+
+    if (method === 'POST' && route === '/auth/bootstrap') {
+      const envPw = getEnvPasswords(env);
+      if (envPw.active) {
+        return json({ error: 'Admin passwords are already configured via environment secrets.' }, 409);
+      }
+      const existing = await getAdminAuthRow(db);
+      if (existing) {
+        return json({ error: 'Admin passwords have already been initialized.' }, 409);
+      }
+      const body = await readJsonBody<{ step1Password?: string; step2Password?: string }>(request);
+      const p1 = cleanText(body?.step1Password, 128);
+      const p2 = cleanText(body?.step2Password, 128);
+      if (p1.length < 6 || p2.length < 6) {
+        return json({ error: 'Both passwords must be at least 6 characters long.' }, 400);
+      }
+
+      const salt1 = randomHex(16);
+      const salt2 = randomHex(16);
+      const hash1 = await hashPasswordPbkdf2(p1, salt1);
+      const hash2 = await hashPasswordPbkdf2(p2, salt2);
+      const updatedAt = new Date().toISOString();
+
+      const result = await db
+        .prepare(
+          'INSERT OR IGNORE INTO admin_auth (id, step1_salt, step1_hash, step2_salt, step2_hash, updated_at) VALUES (1, ?, ?, ?, ?, ?)'
+        )
+        .bind(salt1, hash1, salt2, hash2, updatedAt)
+        .run();
+
+      if (!result.meta?.changes) {
+        return json({ error: 'Admin passwords have already been initialized.' }, 409);
+      }
+
+      const sessionToken = await createToken(db, 'session', SESSION_TTL_MS);
+      return json({ ok: true, token: sessionToken, updatedAt }, 201);
+    }
+
+    // ── AUTH: Step 1 (entered inside Suche box) ─────────────────────────
+    if (method === 'POST' && route === '/auth/step1') {
+      const ipKey = await getIpKey(request);
+      if (await isRateLimited(db, ipKey)) {
+        return json({ ok: false, locked: true }, 429);
+      }
+      const body = await readJsonBody<{ password?: string }>(request);
+      const password = cleanText(body?.password, 128);
+      if (!password) return json({ ok: false });
+
+      const envPw = getEnvPasswords(env);
+      let ok = false;
+      if (envPw.active) {
+        ok = await timingSafeEqualString(password, envPw.step1);
+      } else {
+        const row = await getAdminAuthRow(db);
+        if (row) {
+          ok = await verifyPasswordPbkdf2(password, row.step1_salt, row.step1_hash);
+        }
+      }
+
+      if (!ok) {
+        return json({ ok: false });
+      }
+
+      const challengeToken = await createToken(db, 'challenge', CHALLENGE_TTL_MS);
+      return json({ ok: true, challengeToken });
+    }
+
+    // ── AUTH: Step 2 (2nd password modal) ───────────────────────────────
+    if (method === 'POST' && route === '/auth/step2') {
+      const ipKey = await getIpKey(request);
+      if (await isRateLimited(db, ipKey)) {
+        return json({ ok: false, locked: true }, 429);
+      }
+      const body = await readJsonBody<{ challengeToken?: string; password?: string }>(request);
+      const challengeHash = await verifySessionToken(
+        db,
+        cleanText(body?.challengeToken, 128) || null,
+        'challenge'
+      );
+      if (!challengeHash) {
+        return json({ ok: false, error: 'Challenge expired' }, 401);
+      }
+      const password = cleanText(body?.password, 128);
+      if (!password) return json({ ok: false }, 401);
+
+      const envPw = getEnvPasswords(env);
+      let ok = false;
+      if (envPw.active) {
+        ok = await timingSafeEqualString(password, envPw.step2);
+      } else {
+        const row = await getAdminAuthRow(db);
+        if (row) {
+          ok = await verifyPasswordPbkdf2(password, row.step2_salt, row.step2_hash);
+        }
+      }
+
+      if (!ok) {
+        await recordAuthFailure(db, ipKey);
+        return json({ ok: false }, 401);
+      }
+
+      // Consume challenge and issue session token
+      await db.prepare('DELETE FROM admin_sessions WHERE token_hash = ?').bind(challengeHash).run();
+      await clearAuthFailures(db, ipKey);
+      const token = await createToken(db, 'session', SESSION_TTL_MS);
+      return json({ ok: true, token });
+    }
+
+    // ── AUTH: Logout ────────────────────────────────────────────────────
+    if (method === 'POST' && route === '/auth/logout') {
+      const token = getBearerToken(request);
+      if (token) {
+        const tokenHash = await sha256Hex(token);
+        await db.prepare('DELETE FROM admin_sessions WHERE token_hash = ?').bind(tokenHash).run();
+      }
+      return json({ ok: true });
+    }
+
+    // ── ALL ROUTES BELOW REQUIRE VALID ADMIN SESSION TOKEN ──────────────
+    const sessionHash = await verifySessionToken(db, getBearerToken(request), 'session');
+    if (!sessionHash) {
+      return json({ error: 'Unauthorized' }, 401);
+    }
+
+    // ── ADMIN: Change passwords ─────────────────────────────────────────
+    if (method === 'PUT' && route === '/auth/passwords') {
+      const envPw = getEnvPasswords(env);
+      if (envPw.active) {
+        return json(
+          { error: 'Passwords are managed by Cloudflare Secrets (ADMIN_STEP1_PASSWORD / ADMIN_STEP2_PASSWORD).' },
+          409
+        );
+      }
+      const body = await readJsonBody<{ step1Password?: string; step2Password?: string }>(request);
+      const existing = await getAdminAuthRow(db);
+      if (!existing) {
+        return json({ error: 'Admin auth not initialized' }, 400);
+      }
+
+      const p1 = cleanText(body?.step1Password, 128);
+      const p2 = cleanText(body?.step2Password, 128);
+      if (!p1 && !p2) {
+        return json({ error: 'Provide at least one new password' }, 400);
+      }
+      if ((p1 && p1.length < 6) || (p2 && p2.length < 6)) {
+        return json({ error: 'Password too short (min 6 characters)' }, 400);
+      }
+
+      const salt1 = p1 ? randomHex(16) : existing.step1_salt;
+      const hash1 = p1 ? await hashPasswordPbkdf2(p1, salt1) : existing.step1_hash;
+      const salt2 = p2 ? randomHex(16) : existing.step2_salt;
+      const hash2 = p2 ? await hashPasswordPbkdf2(p2, salt2) : existing.step2_hash;
+      const updatedAt = new Date().toISOString();
+
+      await db
+        .prepare(
+          'UPDATE admin_auth SET step1_salt = ?, step1_hash = ?, step2_salt = ?, step2_hash = ?, updated_at = ? WHERE id = 1'
+        )
+        .bind(salt1, hash1, salt2, hash2, updatedAt)
+        .run();
+
+      // Invalidate all other active sessions
+      await db
+        .prepare('DELETE FROM admin_sessions WHERE kind = ? AND token_hash != ?')
+        .bind('session', sessionHash)
+        .run();
+
+      return json({ ok: true, updatedAt });
+    }
+
+    // ── ADMIN: Load full data including inquiries & RSVPs ───────────────
+    if (method === 'GET' && route === '/admin/data') {
+      const stateRow = await db
+        .prepare('SELECT json, updated_at FROM site_state WHERE id = ?')
+        .bind('main')
+        .first<{ json: string; updated_at: string }>();
+      const inquiriesRes = await db
+        .prepare(
+          'SELECT id, subject, name, email, phone, message, created_at, resolved FROM inquiries ORDER BY created_at DESC'
+        )
+        .all<{
+          id: string;
+          subject: string;
+          name: string;
+          email: string;
+          phone: string;
+          message: string;
+          created_at: string;
+          resolved: number;
+        }>();
+      const rsvpsRes = await db
+        .prepare(
+          'SELECT id, event_id, name, email, guests, created_at FROM rsvps ORDER BY created_at DESC'
+        )
+        .all<{
+          id: string;
+          event_id: string;
+          name: string;
+          email: string;
+          guests: number;
+          created_at: string;
+        }>();
+
+      let site: unknown = null;
+      if (stateRow?.json) {
+        try {
+          site = JSON.parse(stateRow.json);
+        } catch {
+          site = null;
+        }
+      }
+
+      return json({
+        site,
+        updatedAt: stateRow?.updated_at ?? null,
+        inquiries: (inquiriesRes.results ?? []).map((r) => ({
+          id: r.id,
+          subject: r.subject,
+          name: r.name,
+          email: r.email,
+          phone: r.phone || undefined,
+          message: r.message,
+          createdAt: r.created_at,
+          resolved: Boolean(r.resolved),
+        })),
+        rsvps: (rsvpsRes.results ?? []).map((r) => ({
+          eventId: r.event_id,
+          name: r.name,
+          email: r.email,
+          guests: Number(r.guests) || 1,
+          createdAt: r.created_at,
+        })),
+      });
+    }
+
+    // ── ADMIN: Save site configuration & content ────────────────────────
+    if (method === 'PUT' && route === '/admin/site') {
+      const body = await readJsonBody<{ site?: unknown }>(request);
+      if (!body || typeof body.site !== 'object' || body.site === null) {
+        return json({ error: 'Invalid site payload' }, 400);
+      }
+      // Strip private arrays from public site_state blob
+      const cleanSite = { ...(body.site as Record<string, unknown>) };
+      delete cleanSite.inquiries;
+      delete cleanSite.rsvps;
+
+      const updatedAt = new Date().toISOString();
+      await db
+        .prepare(
+          'INSERT INTO site_state (id, json, updated_at) VALUES (?, ?, ?) ' +
+            'ON CONFLICT(id) DO UPDATE SET json = excluded.json, updated_at = excluded.updated_at'
+        )
+        .bind('main', JSON.stringify(cleanSite), updatedAt)
+        .run();
+
+      return json({ ok: true, updatedAt });
+    }
+
+    // ── ADMIN: Update / delete inquiries ────────────────────────────────
+    if (method === 'PATCH' && segments[0] === 'admin' && segments[1] === 'inquiries' && segments[2]) {
+      const id = segments[2];
+      if (!SAFE_ID_RE.test(id)) return json({ error: 'Invalid id' }, 400);
+      const body = await readJsonBody<{ resolved?: boolean }>(request);
+      const resolved = body?.resolved ? 1 : 0;
+      await db.prepare('UPDATE inquiries SET resolved = ? WHERE id = ?').bind(resolved, id).run();
+      return json({ ok: true });
+    }
+
+    if (method === 'DELETE' && segments[0] === 'admin' && segments[1] === 'inquiries' && segments[2]) {
+      const id = segments[2];
+      if (!SAFE_ID_RE.test(id)) return json({ error: 'Invalid id' }, 400);
+      await db.prepare('DELETE FROM inquiries WHERE id = ?').bind(id).run();
+      return json({ ok: true });
+    }
+
+    // ── ADMIN: Upload PDF / Image to Cloudflare R2 ──────────────────────
+    if (method === 'POST' && route === '/admin/files') {
+      if (!env.FILES) {
+        return json({ error: 'Cloudflare R2 binding "FILES" is not configured.' }, 503);
+      }
+      const formData = await request.formData();
+      const file = formData.get('file');
+      if (!(file instanceof File)) {
+        return json({ error: 'Missing file field' }, 400);
+      }
+      if (file.size === 0 || file.size > MAX_PDF_BYTES) {
+        return json({ error: 'File size exceeds allowed limit (max 25 MB)' }, 400);
+      }
+
+      const buf = new Uint8Array(await file.arrayBuffer());
+      const detectedMime = detectFileMime(buf);
+      if (!detectedMime || !ALLOWED_MIME_TYPES.has(detectedMime)) {
+        return json({ error: 'Only PDF, PNG, JPEG, or WebP files are allowed' }, 400);
+      }
+      if (detectedMime.startsWith('image/') && file.size > MAX_IMAGE_BYTES) {
+        return json({ error: 'Images must be 5 MB or smaller' }, 400);
+      }
+
+      const id = randomId(detectedMime === 'application/pdf' ? 'pdf' : 'img');
+      const ext =
+        detectedMime === 'application/pdf'
+          ? 'pdf'
+          : detectedMime === 'image/png'
+            ? 'png'
+            : detectedMime === 'image/webp'
+              ? 'webp'
+              : 'jpg';
+      const r2Key = `${detectedMime === 'application/pdf' ? 'pdfs' : 'images'}/${id}.${ext}`;
+      const safeName = sanitizeFileName(file.name);
+      const createdAt = new Date().toISOString();
+
+      await env.FILES.put(r2Key, buf, {
+        httpMetadata: { contentType: detectedMime },
+      });
+
+      await db
+        .prepare(
+          'INSERT INTO files_meta (id, r2_key, file_name, content_type, size_bytes, created_at) VALUES (?, ?, ?, ?, ?, ?)'
+        )
+        .bind(id, r2Key, safeName, detectedMime, file.size, createdAt)
+        .run();
+
+      return json(
+        {
+          id,
+          fileName: safeName,
+          sizeBytes: file.size,
+          contentType: detectedMime,
+          uploadedAt: createdAt.slice(0, 10),
+          url: `/api/files/${id}`,
+        },
+        201
+      );
+    }
+
+    // ── ADMIN: Delete file from R2 ──────────────────────────────────────
+    if (method === 'DELETE' && segments[0] === 'admin' && segments[1] === 'files' && segments[2]) {
+      const fileId = segments[2];
+      if (!SAFE_ID_RE.test(fileId)) return json({ error: 'Invalid file id' }, 400);
+      const meta = await db
+        .prepare('SELECT r2_key FROM files_meta WHERE id = ?')
+        .bind(fileId)
+        .first<{ r2_key: string }>();
+      if (meta && env.FILES) {
+        await env.FILES.delete(meta.r2_key);
+      }
+      await db.prepare('DELETE FROM files_meta WHERE id = ?').bind(fileId).run();
+      return json({ ok: true });
+    }
+
+    // ── ADMIN: Reset site data & clear uploaded files ───────────────────
+    if (method === 'POST' && route === '/admin/reset') {
+      const allFiles = await db
+        .prepare('SELECT r2_key FROM files_meta')
+        .all<{ r2_key: string }>();
+      if (env.FILES && (allFiles.results ?? []).length > 0) {
+        const keys = (allFiles.results ?? []).map((r) => r.r2_key);
+        await env.FILES.delete(keys);
+      }
+      await db.prepare('DELETE FROM files_meta').run();
+      await db.prepare('DELETE FROM site_state WHERE id = ?').bind('main').run();
+      return json({ ok: true });
+    }
+
+    return json({ error: 'Not found' }, 404);
+  } catch (err) {
+    console.error('Cloudflare API error:', err instanceof Error ? err.message : 'unknown');
+    return json({ error: 'Internal server error' }, 500);
+  }
+}

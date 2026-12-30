@@ -1,0 +1,6 @@
+{
+  "name": "Bitburger Moschee",
+  "description": "Webseite der Bitburger Moschee (Verein zur Betreuung muslimischer Mitbürger e.V.) mit aktuellen Gebetszeiten, Monatsplan, Qibla-Kompass, Veranstaltungskalender, Gemeindeangeboten und Kontaktmöglichkeit.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

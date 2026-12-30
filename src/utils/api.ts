@@ -1,0 +1,351 @@
+import { ContactInquiry, EventRsvp, MosqueSiteData, PdfAttachment } from '../types';
+import { getBinaryFile } from './storage';
+
+export type AuthMode = 'env' | 'db' | 'setup';
+
+export interface BackendStatus {
+  online: boolean;
+  hasDb: boolean;
+  hasR2: boolean;
+  authMode: AuthMode;
+  authUpdatedAt: string | null;
+}
+
+// Keep admin session token ONLY in JS memory (never in localStorage/sessionStorage)
+let adminToken: string | null = null;
+
+export function setAdminToken(token: string | null): void {
+  adminToken = token;
+}
+
+export function getAdminToken(): string | null {
+  return adminToken;
+}
+
+function authHeaders(extra?: Record<string, string>): Record<string, string> {
+  const headers: Record<string, string> = { ...(extra ?? {}) };
+  if (adminToken) {
+    headers.Authorization = `Bearer ${adminToken}`;
+  }
+  return headers;
+}
+
+export async function checkCloudflareStatus(): Promise<BackendStatus> {
+  try {
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => controller.abort(), 3000);
+    const res = await fetch('/api/health', {
+      signal: controller.signal,
+      cache: 'no-store',
+    });
+    window.clearTimeout(timer);
+    if (!res.ok) {
+      return { online: false, hasDb: false, hasR2: false, authMode: 'setup', authUpdatedAt: null };
+    }
+    const contentType = res.headers.get('content-type') ?? '';
+    if (!contentType.includes('application/json')) {
+      return { online: false, hasDb: false, hasR2: false, authMode: 'setup', authUpdatedAt: null };
+    }
+    const health = (await res.json()) as {
+      ok?: boolean;
+      backend?: string;
+      hasDb?: boolean;
+      hasR2?: boolean;
+    };
+    if (!health.ok || health.backend !== 'cloudflare' || !health.hasDb) {
+      return {
+        online: false,
+        hasDb: Boolean(health.hasDb),
+        hasR2: Boolean(health.hasR2),
+        authMode: 'setup',
+        authUpdatedAt: null,
+      };
+    }
+
+    const authRes = await fetch('/api/auth/status', { cache: 'no-store' });
+    let authMode: AuthMode = 'setup';
+    let authUpdatedAt: string | null = null;
+    if (authRes.ok) {
+      const authJson = (await authRes.json()) as { mode?: AuthMode; updatedAt?: string | null };
+      if (authJson.mode === 'env' || authJson.mode === 'db' || authJson.mode === 'setup') {
+        authMode = authJson.mode;
+      }
+      authUpdatedAt = authJson.updatedAt ?? null;
+    }
+
+    return {
+      online: true,
+      hasDb: true,
+      hasR2: Boolean(health.hasR2),
+      authMode,
+      authUpdatedAt,
+    };
+  } catch {
+    return { online: false, hasDb: false, hasR2: false, authMode: 'setup', authUpdatedAt: null };
+  }
+}
+
+export async function apiLoadPublicSite(): Promise<{
+  site: MosqueSiteData | null;
+  rsvpCounts: Record<string, number>;
+}> {
+  const res = await fetch('/api/site', { cache: 'no-store' });
+  if (!res.ok) throw new Error('Failed to load site data');
+  const json = (await res.json()) as {
+    site: MosqueSiteData | null;
+    rsvpCounts?: Record<string, number>;
+  };
+  return {
+    site: json.site ?? null,
+    rsvpCounts: json.rsvpCounts ?? {},
+  };
+}
+
+export async function apiSubmitInquiry(input: {
+  subject: string;
+  name: string;
+  email: string;
+  phone?: string;
+  message: string;
+}): Promise<{ id: string; createdAt: string }> {
+  const res = await fetch('/api/inquiries', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(input),
+  });
+  if (!res.ok) throw new Error('Failed to submit inquiry');
+  return (await res.json()) as { id: string; createdAt: string };
+}
+
+export async function apiSubmitRsvp(input: {
+  eventId: string;
+  name: string;
+  email: string;
+  guests: number;
+}): Promise<{ id: string; createdAt: string; total: number }> {
+  const res = await fetch('/api/rsvps', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(input),
+  });
+  if (!res.ok) throw new Error('Failed to submit RSVP');
+  return (await res.json()) as { id: string; createdAt: string; total: number };
+}
+
+export async function apiCancelRsvp(eventId: string, email: string): Promise<{ total: number }> {
+  const res = await fetch(`/api/rsvps/${encodeURIComponent(eventId)}`, {
+    method: 'DELETE',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ email }),
+  });
+  if (!res.ok) throw new Error('Failed to cancel RSVP');
+  return (await res.json()) as { total: number };
+}
+
+export async function apiAuthBootstrap(
+  step1Password: string,
+  step2Password: string
+): Promise<{ ok: boolean; token?: string; updatedAt?: string; error?: string }> {
+  const res = await fetch('/api/auth/bootstrap', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ step1Password, step2Password }),
+  });
+  const json = (await res.json().catch(() => ({}))) as {
+    ok?: boolean;
+    token?: string;
+    updatedAt?: string;
+    error?: string;
+  };
+  if (res.ok && json.token) {
+    setAdminToken(json.token);
+    return { ok: true, token: json.token, updatedAt: json.updatedAt };
+  }
+  return { ok: false, error: json.error ?? 'Setup failed' };
+}
+
+export async function apiAuthStep1(
+  password: string
+): Promise<{ ok: boolean; challengeToken?: string; locked?: boolean }> {
+  const res = await fetch('/api/auth/step1', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ password }),
+  });
+  if (res.status === 429) return { ok: false, locked: true };
+  if (!res.ok) return { ok: false };
+  return (await res.json()) as { ok: boolean; challengeToken?: string };
+}
+
+export async function apiAuthStep2(
+  challengeToken: string,
+  password: string
+): Promise<{ ok: boolean; token?: string; locked?: boolean }> {
+  const res = await fetch('/api/auth/step2', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ challengeToken, password }),
+  });
+  if (res.status === 429) return { ok: false, locked: true };
+  if (!res.ok) return { ok: false };
+  const json = (await res.json()) as { ok: boolean; token?: string };
+  if (json.ok && json.token) {
+    setAdminToken(json.token);
+  }
+  return json;
+}
+
+export async function apiAuthLogout(): Promise<void> {
+  try {
+    await fetch('/api/auth/logout', { method: 'POST', headers: authHeaders() });
+  } catch {
+    // ignore
+  } finally {
+    setAdminToken(null);
+  }
+}
+
+export async function apiChangePasswords(input: {
+  step1Password?: string;
+  step2Password?: string;
+}): Promise<{ ok: boolean; updatedAt?: string; error?: string }> {
+  const res = await fetch('/api/auth/passwords', {
+    method: 'PUT',
+    headers: authHeaders({ 'Content-Type': 'application/json' }),
+    body: JSON.stringify(input),
+  });
+  const json = (await res.json().catch(() => ({}))) as {
+    ok?: boolean;
+    updatedAt?: string;
+    error?: string;
+  };
+  if (!res.ok) return { ok: false, error: json.error ?? 'Error' };
+  return { ok: true, updatedAt: json.updatedAt };
+}
+
+export async function apiAdminLoadData(): Promise<{
+  site: MosqueSiteData | null;
+  inquiries: ContactInquiry[];
+  rsvps: EventRsvp[];
+}> {
+  const res = await fetch('/api/admin/data', {
+    headers: authHeaders(),
+    cache: 'no-store',
+  });
+  if (!res.ok) throw new Error('Unauthorized');
+  return (await res.json()) as {
+    site: MosqueSiteData | null;
+    inquiries: ContactInquiry[];
+    rsvps: EventRsvp[];
+  };
+}
+
+export async function apiAdminSaveSite(site: MosqueSiteData): Promise<void> {
+  const res = await fetch('/api/admin/site', {
+    method: 'PUT',
+    headers: authHeaders({ 'Content-Type': 'application/json' }),
+    body: JSON.stringify({ site }),
+  });
+  if (!res.ok) throw new Error('Failed to save site');
+}
+
+export async function apiAdminToggleInquiry(id: string, resolved: boolean): Promise<void> {
+  const res = await fetch(`/api/admin/inquiries/${encodeURIComponent(id)}`, {
+    method: 'PATCH',
+    headers: authHeaders({ 'Content-Type': 'application/json' }),
+    body: JSON.stringify({ resolved }),
+  });
+  if (!res.ok) throw new Error('Failed to update inquiry');
+}
+
+export async function apiAdminDeleteInquiry(id: string): Promise<void> {
+  const res = await fetch(`/api/admin/inquiries/${encodeURIComponent(id)}`, {
+    method: 'DELETE',
+    headers: authHeaders(),
+  });
+  if (!res.ok) throw new Error('Failed to delete inquiry');
+}
+
+export async function apiUploadFile(file: File): Promise<PdfAttachment> {
+  const fd = new FormData();
+  fd.append('file', file);
+  const res = await fetch('/api/admin/files', {
+    method: 'POST',
+    headers: authHeaders(),
+    body: fd,
+  });
+  if (!res.ok) throw new Error('Upload failed');
+  const json = (await res.json()) as {
+    id: string;
+    fileName: string;
+    sizeBytes: number;
+    uploadedAt: string;
+    url: string;
+  };
+  return {
+    id: json.id,
+    fileName: json.fileName,
+    sizeBytes: json.sizeBytes,
+    uploadedAt: json.uploadedAt,
+    url: json.url,
+  };
+}
+
+export async function apiDeleteFile(id: string): Promise<void> {
+  try {
+    await fetch(`/api/admin/files/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+      headers: authHeaders(),
+    });
+  } catch {
+    // ignore
+  }
+}
+
+export async function apiAdminReset(): Promise<void> {
+  const res = await fetch('/api/admin/reset', {
+    method: 'POST',
+    headers: authHeaders(),
+  });
+  if (!res.ok) throw new Error('Reset failed');
+}
+
+export function isSafeHttpOrRelativeUrl(url?: string): boolean {
+  if (!url) return false;
+  if (url.startsWith('/api/files/')) return true;
+  try {
+    const parsed = new URL(url);
+    return parsed.protocol === 'https:' || parsed.protocol === 'http:';
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Triggers PDF download whether stored in Cloudflare R2 (pdf.url) or local IndexedDB (pdf.id).
+ */
+export async function downloadPdfAttachment(pdf: PdfAttachment): Promise<boolean> {
+  if (pdf.url && isSafeHttpOrRelativeUrl(pdf.url)) {
+    const sep = pdf.url.includes('?') ? '&' : '?';
+    const a = document.createElement('a');
+    a.href = `${pdf.url}${sep}download=1`;
+    a.download = pdf.fileName;
+    a.rel = 'noopener noreferrer';
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    return true;
+  }
+
+  const blob = await getBinaryFile(pdf.id);
+  if (!blob) return false;
+  const objectUrl = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = objectUrl;
+  a.download = pdf.fileName;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  URL.revokeObjectURL(objectUrl);
+  return true;
+}
