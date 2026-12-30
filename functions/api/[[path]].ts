@@ -46,7 +46,10 @@ const MAX_PDF_BYTES = 25 * 1024 * 1024; // 25 MB
 const MAX_IMAGE_BYTES = 5 * 1024 * 1024; // 5 MB
 const MAX_JSON_BYTES = 2 * 1024 * 1024; // 2 MB
 const CHALLENGE_TTL_MS = 5 * 60 * 1000; // 5 min
-const SESSION_TTL_MS = 12 * 60 * 60 * 1000; // 12 h
+const SESSION_TTL_SECONDS = 400 * 24 * 60 * 60; // 400 days (browser max cookie age; slides on visit)
+const SESSION_TTL_MS = SESSION_TTL_SECONDS * 1000;
+const SESSION_SLIDE_THRESHOLD_MS = 300 * 24 * 60 * 60 * 1000;
+const ADMIN_COOKIE_NAME = 'bitburger_admin_session';
 const PBKDF2_ITERATIONS = 50000;
 const AUTH_WINDOW_MS = 15 * 60 * 1000;
 const AUTH_LOCK_MS = 10 * 60 * 1000;
@@ -85,15 +88,75 @@ const ALLOWED_MIME_TYPES = new Set([
 const SAFE_ID_RE = /^[a-zA-Z0-9_-]{4,96}$/;
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
-function json(data: unknown, status = 200): Response {
+function json(data: unknown, status = 200, extraHeaders?: Record<string, string>): Response {
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json; charset=utf-8',
+    'Cache-Control': 'no-store',
+    'X-Content-Type-Options': 'nosniff',
+    ...(extraHeaders ?? {}),
+  };
   return new Response(JSON.stringify(data), {
     status,
-    headers: {
-      'Content-Type': 'application/json; charset=utf-8',
-      'Cache-Control': 'no-store',
-      'X-Content-Type-Options': 'nosniff',
-    },
+    headers,
   });
+}
+
+function isHttpsRequest(request: Request, url: URL): boolean {
+  if (url.protocol === 'https:') return true;
+  const proto = request.headers.get('X-Forwarded-Proto') ?? '';
+  return proto.split(',')[0].trim().toLowerCase() === 'https';
+}
+
+function buildSessionCookie(token: string, request: Request, url: URL, maxAge = SESSION_TTL_SECONDS): string {
+  const base = `${ADMIN_COOKIE_NAME}=${encodeURIComponent(token)}; Path=/; HttpOnly; Max-Age=${maxAge}`;
+  if (isHttpsRequest(request, url)) {
+    return `${base}; Secure; SameSite=None; Partitioned`;
+  }
+  return `${base}; SameSite=Lax`;
+}
+
+function buildClearSessionCookie(request: Request, url: URL): string {
+  return buildSessionCookie('', request, url, 0);
+}
+
+function getCookieToken(request: Request): string | null {
+  const header = request.headers.get('Cookie') ?? '';
+  if (!header) return null;
+  for (const part of header.split(';')) {
+    const eq = part.indexOf('=');
+    if (eq === -1) continue;
+    const key = part.slice(0, eq).trim();
+    if (key !== ADMIN_COOKIE_NAME) continue;
+    try {
+      const value = decodeURIComponent(part.slice(eq + 1).trim());
+      return value.length >= 16 ? value : null;
+    } catch {
+      return null;
+    }
+  }
+  return null;
+}
+
+function isCsrfSafeForCookie(request: Request, url: URL): boolean {
+  const method = request.method.toUpperCase();
+  if (method === 'GET' || method === 'HEAD' || method === 'OPTIONS') return true;
+  if (request.headers.get('X-Requested-With') === 'bitburger-admin') return true;
+  const origin = request.headers.get('Origin');
+  if (!origin) return false;
+  try {
+    const originHost = new URL(origin).host.toLowerCase();
+    const expectedHost = (
+      request.headers.get('X-Forwarded-Host') ??
+      request.headers.get('Host') ??
+      url.host
+    )
+      .split(',')[0]
+      .trim()
+      .toLowerCase();
+    return Boolean(expectedHost) && originHost === expectedHost;
+  } catch {
+    return false;
+  }
 }
 
 function toHex(bytes: Uint8Array): string {
@@ -299,7 +362,7 @@ async function verifySessionToken(
   db: D1Database,
   token: string | null,
   expectedKind: 'challenge' | 'session'
-): Promise<string | null> {
+): Promise<{ tokenHash: string; expiresAt: number } | null> {
   if (!token) return null;
   const tokenHash = await sha256Hex(token);
   const row = await db
@@ -309,7 +372,23 @@ async function verifySessionToken(
   if (!row || row.kind !== expectedKind || row.expires_at < Date.now()) {
     return null;
   }
-  return tokenHash;
+  return { tokenHash, expiresAt: row.expires_at };
+}
+
+async function slideSessionIfNeeded(
+  db: D1Database,
+  tokenHash: string,
+  currentExpiresAt: number
+): Promise<boolean> {
+  const now = Date.now();
+  if (currentExpiresAt - now < SESSION_SLIDE_THRESHOLD_MS) {
+    await db
+      .prepare('UPDATE admin_sessions SET expires_at = ? WHERE token_hash = ?')
+      .bind(now + SESSION_TTL_MS, tokenHash)
+      .run();
+    return true;
+  }
+  return false;
 }
 
 function getEnvPasswords(env: Env): { step1: string; step2: string; active: boolean } {
@@ -566,7 +645,32 @@ export async function onRequest(context: PagesContext): Promise<Response> {
       }
 
       const sessionToken = await createToken(db, 'session', SESSION_TTL_MS);
-      return json({ ok: true, token: sessionToken, updatedAt }, 201);
+      return json(
+        { ok: true, token: sessionToken, updatedAt },
+        201,
+        { 'Set-Cookie': buildSessionCookie(sessionToken, request, url) }
+      );
+    }
+
+    // ── AUTH: Check persistent admin session (cookie or bearer) ─────────
+    if (method === 'GET' && route === '/auth/session') {
+      const bearer = getBearerToken(request);
+      const cookieTok = getCookieToken(request);
+      const tok = bearer ?? cookieTok;
+      const verified = await verifySessionToken(db, tok, 'session');
+      if (!verified) {
+        return json(
+          { authenticated: false },
+          200,
+          cookieTok ? { 'Set-Cookie': buildClearSessionCookie(request, url) } : undefined
+        );
+      }
+      await slideSessionIfNeeded(db, verified.tokenHash, verified.expiresAt);
+      const refreshHeaders =
+        !bearer && cookieTok
+          ? { 'Set-Cookie': buildSessionCookie(cookieTok, request, url) }
+          : undefined;
+      return json({ authenticated: true }, 200, refreshHeaders);
     }
 
     // ── AUTH: Step 1 (entered inside Suche box) ─────────────────────────
@@ -605,12 +709,12 @@ export async function onRequest(context: PagesContext): Promise<Response> {
         return json({ ok: false, locked: true }, 429);
       }
       const body = await readJsonBody<{ challengeToken?: string; password?: string }>(request);
-      const challengeHash = await verifySessionToken(
+      const challengeSession = await verifySessionToken(
         db,
         cleanText(body?.challengeToken, 128) || null,
         'challenge'
       );
-      if (!challengeHash) {
+      if (!challengeSession) {
         return json({ ok: false, error: 'Challenge expired' }, 401);
       }
       const password = cleanText(body?.password, 128);
@@ -632,28 +736,50 @@ export async function onRequest(context: PagesContext): Promise<Response> {
         return json({ ok: false }, 401);
       }
 
-      // Consume challenge and issue session token
-      await db.prepare('DELETE FROM admin_sessions WHERE token_hash = ?').bind(challengeHash).run();
+      // Consume challenge and issue persistent session token + HttpOnly cookie
+      await db.prepare('DELETE FROM admin_sessions WHERE token_hash = ?').bind(challengeSession.tokenHash).run();
       await clearAuthFailures(db, ipKey);
       const token = await createToken(db, 'session', SESSION_TTL_MS);
-      return json({ ok: true, token });
+      return json(
+        { ok: true, token },
+        200,
+        { 'Set-Cookie': buildSessionCookie(token, request, url) }
+      );
     }
 
     // ── AUTH: Logout ────────────────────────────────────────────────────
     if (method === 'POST' && route === '/auth/logout') {
-      const token = getBearerToken(request);
+      const bearer = getBearerToken(request);
+      const cookieTok = getCookieToken(request);
+      if (!bearer && cookieTok && !isCsrfSafeForCookie(request, url)) {
+        return json({ error: 'Forbidden' }, 403);
+      }
+      const token = bearer ?? cookieTok;
       if (token) {
         const tokenHash = await sha256Hex(token);
         await db.prepare('DELETE FROM admin_sessions WHERE token_hash = ?').bind(tokenHash).run();
       }
-      return json({ ok: true });
+      return json(
+        { ok: true },
+        200,
+        { 'Set-Cookie': buildClearSessionCookie(request, url) }
+      );
     }
 
-    // ── ALL ROUTES BELOW REQUIRE VALID ADMIN SESSION TOKEN ──────────────
-    const sessionHash = await verifySessionToken(db, getBearerToken(request), 'session');
-    if (!sessionHash) {
+    // ── ALL ROUTES BELOW REQUIRE VALID ADMIN SESSION (BEARER OR COOKIE) ─
+    const bearerToken = getBearerToken(request);
+    const cookieToken = getCookieToken(request);
+    const authToken = bearerToken ?? cookieToken;
+    const isCookieAuth = !bearerToken && Boolean(cookieToken);
+    if (isCookieAuth && !isCsrfSafeForCookie(request, url)) {
+      return json({ error: 'Forbidden' }, 403);
+    }
+    const verifiedSession = await verifySessionToken(db, authToken, 'session');
+    if (!verifiedSession) {
       return json({ error: 'Unauthorized' }, 401);
     }
+    const sessionHash = verifiedSession.tokenHash;
+    await slideSessionIfNeeded(db, verifiedSession.tokenHash, verifiedSession.expiresAt);
 
     // ── ADMIN: Change passwords ─────────────────────────────────────────
     if (method === 'PUT' && route === '/auth/passwords') {

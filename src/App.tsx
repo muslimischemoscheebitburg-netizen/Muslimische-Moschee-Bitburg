@@ -37,6 +37,7 @@ import {
   apiAdminToggleInquiry,
   apiAuthLogout,
   apiCancelRsvp,
+  apiCheckAdminSession,
   apiLoadPublicSite,
   apiSubmitInquiry,
   apiSubmitRsvp,
@@ -93,11 +94,22 @@ export function App() {
 
   const notify = useCallback((msg: string) => setToast(msg), []);
 
-  // Detect Cloudflare Pages D1/R2 backend on startup
+  // Detect Cloudflare D1/R2 backend & restore persistent admin session on startup
   useEffect(() => {
     let active = true;
     checkCloudflareStatus().then(async (status) => {
-      if (!active || !status.online) return;
+      if (!active) return;
+      if (!status.online) {
+        // Local-only mode (no server): remember unlocked UI state until user taps Abmelden.
+        try {
+          if (window.localStorage.getItem('bitburger_moschee_local_admin_v1') === '1') {
+            setAdminUnlocked(true);
+          }
+        } catch {
+          // ignore
+        }
+        return;
+      }
       setCloudOnline(true);
       setHasR2(status.hasR2);
       setAuthMode(status.authMode);
@@ -131,6 +143,29 @@ export function App() {
         });
       } catch {
         // Keep defaults if DB has not been seeded yet
+      }
+
+      // Automatically stay signed in via server-verified HttpOnly cookie until explicit logout
+      const hasSession = await apiCheckAdminSession();
+      if (!active || !hasSession) return;
+      try {
+        const adminData = await apiAdminLoadData();
+        if (!active) return;
+        const fallback = createInitialSiteData();
+        setSiteData((prev) => ({
+          ...(adminData.site
+            ? {
+                ...fallback,
+                ...adminData.site,
+                media: upgradeLegacyMedia(adminData.site.media, fallback.media),
+              }
+            : prev),
+          inquiries: adminData.inquiries,
+          rsvps: adminData.rsvps,
+        }));
+        setAdminUnlocked(true);
+      } catch {
+        // Session revoked or unavailable — remain on public site
       }
     });
     return () => {
@@ -197,7 +232,14 @@ export function App() {
     if (cloudOnline && adminUnlocked) {
       if (saveTimerRef.current) window.clearTimeout(saveTimerRef.current);
       saveTimerRef.current = window.setTimeout(() => {
-        apiAdminSaveSite(next).catch(() => notify(t.cfSaveErr));
+        apiAdminSaveSite(next).catch((err) => {
+          if (err instanceof Error && err.message === 'UNAUTHORIZED') {
+            setAdminUnlocked(false);
+            notify(t.toastAdminExit);
+            return;
+          }
+          notify(t.cfSaveErr);
+        });
       }, 350);
     } else if (!cloudOnline) {
       saveSiteData(next);
@@ -320,6 +362,12 @@ export function App() {
       } catch {
         notify(t.cfSaveErr);
       }
+    } else {
+      try {
+        window.localStorage.setItem('bitburger_moschee_local_admin_v1', '1');
+      } catch {
+        // ignore
+      }
     }
     setAdminUnlocked(true);
     notify(t.toastAdminWelcome);
@@ -375,7 +423,15 @@ export function App() {
           onPreviewPdf={(pdf, title) => setPdfPreview({ pdf, title })}
           onResetAll={handleResetAll}
           onLogout={() => {
-            if (cloudOnline) void apiAuthLogout();
+            if (cloudOnline) {
+              void apiAuthLogout();
+            } else {
+              try {
+                window.localStorage.removeItem('bitburger_moschee_local_admin_v1');
+              } catch {
+                // ignore
+              }
+            }
             setAdminUnlocked(false);
             notify(t.toastAdminExit);
           }}

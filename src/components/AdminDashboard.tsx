@@ -4,6 +4,7 @@ import {
   Check,
   Download,
   Eye,
+  EyeOff,
   FileText,
   Image as ImageIcon,
   Inbox,
@@ -142,6 +143,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const [pw1Confirm, setPw1Confirm] = useState('');
   const [pw2New, setPw2New] = useState('');
   const [pw2Confirm, setPw2Confirm] = useState('');
+  const [showChangePw, setShowChangePw] = useState(false);
   const [pwMessage, setPwMessage] = useState('');
   const [pwError, setPwError] = useState(false);
 
@@ -357,19 +359,24 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     setPwMessage('');
     setPwError(false);
 
-    if (pw1New && pw1New !== pw1Confirm) { setPwError(true); setPwMessage(t.admPwMismatchErr); return; }
-    if (pw2New && pw2New !== pw2Confirm) { setPwError(true); setPwMessage(t.admPwMismatchErr); return; }
-    if (!pw1New && !pw2New) { setPwError(true); setPwMessage(t.admPwNoneErr); return; }
+    const p1 = pw1New.trim();
+    const p1c = pw1Confirm.trim();
+    const p2 = pw2New.trim();
+    const p2c = pw2Confirm.trim();
+
+    if (p1 && p1 !== p1c) { setPwError(true); setPwMessage(t.admPwMismatchErr); return; }
+    if (p2 && p2 !== p2c) { setPwError(true); setPwMessage(t.admPwMismatchErr); return; }
+    if (!p1 && !p2) { setPwError(true); setPwMessage(t.admPwNoneErr); return; }
 
     if (cloudOnline) {
-      if ((pw1New && pw1New.length < 6) || (pw2New && pw2New.length < 6)) {
+      if ((p1 && p1.length < 6) || (p2 && p2.length < 6)) {
         setPwError(true);
         setPwMessage(t.cfSetupErrLen);
         return;
       }
       const res = await apiChangePasswords({
-        step1Password: pw1New || undefined,
-        step2Password: pw2New || undefined,
+        step1Password: p1 || undefined,
+        step2Password: p2 || undefined,
       });
       if (!res.ok) {
         setPwError(true);
@@ -385,13 +392,13 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
     let next1 = authHashes.step1Hash;
     let next2 = authHashes.step2Hash;
-    if (pw1New) {
-      if (pw1New.length < 4) { setPwError(true); setPwMessage(t.admPwShortErr); return; }
-      next1 = await sha256Hex(pw1New);
+    if (p1) {
+      if (p1.length < 4) { setPwError(true); setPwMessage(t.admPwShortErr); return; }
+      next1 = await sha256Hex(p1);
     }
-    if (pw2New) {
-      if (pw2New.length < 4) { setPwError(true); setPwMessage(t.admPwShortErr); return; }
-      next2 = await sha256Hex(pw2New);
+    if (p2) {
+      if (p2.length < 4) { setPwError(true); setPwMessage(t.admPwShortErr); return; }
+      next2 = await sha256Hex(p2);
     }
     onUpdateAuth({ step1Hash: next1, step2Hash: next2, updatedAt: new Date().toLocaleString() });
     setPw1New(''); setPw1Confirm(''); setPw2New(''); setPw2Confirm('');
@@ -465,7 +472,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             <button
               type="button"
               onClick={onLogout}
-              aria-label={t.admBackSite}
+              aria-label={t.admLogout}
+              title={t.admLogout}
               className="inline-flex h-10 w-10 items-center justify-center rounded-lg border border-white/20 text-white hover:bg-white/10 cursor-pointer"
             >
               <LogOut className="h-4 w-4" />
@@ -506,7 +514,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               className="sm:col-span-2 mt-1 flex min-h-[44px] items-center justify-center gap-2 rounded-lg border border-white/20 px-4 py-2.5 text-sm font-medium text-white hover:bg-white/10 cursor-pointer"
             >
               <LogOut className="h-4 w-4" />
-              {t.admBackSite}
+              {t.admLogout}
             </button>
           </nav>
         )}
@@ -571,7 +579,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             className="w-full inline-flex items-center justify-center gap-2 rounded-lg border border-white/20 px-4 py-2.5 text-sm font-medium text-white hover:bg-white/10 cursor-pointer"
           >
             <LogOut className="h-4 w-4" />
-            {t.admBackSite}
+            {t.admLogout}
           </button>
         </div>
       </aside>
@@ -1036,22 +1044,32 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               <div className="card-modern p-6 text-sm text-[#2F3733]">{t.cfEnvManagedNote}</div>
             ) : (
               <form onSubmit={handleUpdatePasswords} className="card-modern p-6 space-y-5">
+                <div className="flex justify-end">
+                  <button
+                    type="button"
+                    onClick={() => setShowChangePw((v) => !v)}
+                    className="inline-flex items-center gap-1.5 text-xs font-medium text-[#525C56] hover:text-[#101613] cursor-pointer"
+                  >
+                    {showChangePw ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
+                    {showChangePw ? t.pwHide : t.pwShow}
+                  </button>
+                </div>
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                   <div>
                     <label className="block text-xs font-medium uppercase text-[#67716B] mb-1">{t.admPw1New}</label>
-                    <input type="password" value={pw1New} onChange={(e) => setPw1New(e.target.value)} placeholder={t.admKeepPlaceholder} className="w-full rounded-lg border border-[#CFD7D3] px-3 py-2 text-sm" />
+                    <input type={showChangePw ? 'text' : 'password'} autoCapitalize="none" autoCorrect="off" spellCheck={false} value={pw1New} onChange={(e) => setPw1New(e.target.value)} placeholder={t.admKeepPlaceholder} className="w-full rounded-lg border border-[#CFD7D3] px-3 py-2 text-sm" />
                   </div>
                   <div>
                     <label className="block text-xs font-medium uppercase text-[#67716B] mb-1">{t.admPw1Rep}</label>
-                    <input type="password" value={pw1Confirm} onChange={(e) => setPw1Confirm(e.target.value)} className="w-full rounded-lg border border-[#CFD7D3] px-3 py-2 text-sm" />
+                    <input type={showChangePw ? 'text' : 'password'} autoCapitalize="none" autoCorrect="off" spellCheck={false} value={pw1Confirm} onChange={(e) => setPw1Confirm(e.target.value)} className="w-full rounded-lg border border-[#CFD7D3] px-3 py-2 text-sm" />
                   </div>
                   <div>
                     <label className="block text-xs font-medium uppercase text-[#67716B] mb-1">{t.admPw2New}</label>
-                    <input type="password" value={pw2New} onChange={(e) => setPw2New(e.target.value)} placeholder={t.admKeepPlaceholder} className="w-full rounded-lg border border-[#CFD7D3] px-3 py-2 text-sm" />
+                    <input type={showChangePw ? 'text' : 'password'} autoCapitalize="none" autoCorrect="off" spellCheck={false} value={pw2New} onChange={(e) => setPw2New(e.target.value)} placeholder={t.admKeepPlaceholder} className="w-full rounded-lg border border-[#CFD7D3] px-3 py-2 text-sm" />
                   </div>
                   <div>
                     <label className="block text-xs font-medium uppercase text-[#67716B] mb-1">{t.admPw2Rep}</label>
-                    <input type="password" value={pw2Confirm} onChange={(e) => setPw2Confirm(e.target.value)} className="w-full rounded-lg border border-[#CFD7D3] px-3 py-2 text-sm" />
+                    <input type={showChangePw ? 'text' : 'password'} autoCapitalize="none" autoCorrect="off" spellCheck={false} value={pw2Confirm} onChange={(e) => setPw2Confirm(e.target.value)} className="w-full rounded-lg border border-[#CFD7D3] px-3 py-2 text-sm" />
                   </div>
                 </div>
                 {pwMessage && <p className={`text-sm font-medium ${pwError ? 'text-red-700' : 'accent-text'}`}>{pwMessage}</p>}

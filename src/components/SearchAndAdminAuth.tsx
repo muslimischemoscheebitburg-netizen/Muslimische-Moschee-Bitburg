@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowRight, Calendar, FileText, Lock, Search, ShieldCheck, X } from 'lucide-react';
+import { ArrowRight, Calendar, Eye, EyeOff, FileText, Lock, Search, ShieldCheck, X } from 'lucide-react';
 import { pickI18n } from '../data/defaults';
 import { DOC_CATEGORY_LABELS, MONTH_NAMES, UI_TEXT } from '../i18n/translations';
 import { AdminAuthHashes, Lang, MonthlyPrayerPdf, MosqueDocument, MosqueEvent } from '../types';
@@ -52,6 +52,9 @@ export const SearchOverlay: React.FC<SearchOverlayProps> = ({
   const [challengeToken, setChallengeToken] = useState('');
   const [setupPw1, setSetupPw1] = useState('');
   const [setupPw2, setSetupPw2] = useState('');
+  const [showStep2Pw, setShowStep2Pw] = useState(false);
+  const [showSetupPw1, setShowSetupPw1] = useState(false);
+  const [showSetupPw2, setShowSetupPw2] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
   const [checking, setChecking] = useState(false);
 
@@ -124,6 +127,10 @@ export const SearchOverlay: React.FC<SearchOverlayProps> = ({
           setErrorMsg(t.cfLockedErr);
           return;
         }
+        if (res.error) {
+          setErrorMsg(res.error === 'NETWORK_ERROR' ? t.cfSaveErr : res.error);
+          return;
+        }
         if (res.ok && res.challengeToken) {
           setQuery('');
           setChallengeToken(res.challengeToken);
@@ -153,9 +160,20 @@ export const SearchOverlay: React.FC<SearchOverlayProps> = ({
     setErrorMsg('');
     try {
       if (cloudOnline) {
-        const res = await apiAuthStep2(challengeToken, step2Password);
+        const res = await apiAuthStep2(challengeToken, step2Password.trim());
         if (res.locked) {
           setErrorMsg(t.cfLockedErr);
+          return;
+        }
+        if (res.expired) {
+          setErrorMsg(t.adminChallengeExpired);
+          setStep('search');
+          setChallengeToken('');
+          setStep2Password('');
+          return;
+        }
+        if (res.error) {
+          setErrorMsg(res.error === 'NETWORK_ERROR' ? t.cfSaveErr : res.error);
           return;
         }
         if (res.ok && res.token) {
@@ -225,6 +243,10 @@ export const SearchOverlay: React.FC<SearchOverlayProps> = ({
               onChange={(e) => setQuery(e.target.value)}
               placeholder={t.searchPlaceholder}
               aria-label={t.searchBtn}
+              autoCapitalize="none"
+              autoCorrect="off"
+              autoComplete="off"
+              spellCheck={false}
               className="w-full bg-transparent text-base text-[#101613] placeholder:text-[#86908A] focus:outline-none"
             />
             <button type="submit" disabled={checking} className="btn-accent px-4 py-2 text-sm font-medium shrink-0 cursor-pointer">
@@ -366,35 +388,61 @@ export const SearchOverlay: React.FC<SearchOverlayProps> = ({
               <label htmlFor="cf-setup-pw1" className="block text-xs font-medium uppercase tracking-wider text-[#5E6862] mb-1.5">
                 {t.admPw1New}
               </label>
-              <input
-                id="cf-setup-pw1"
-                type="password"
-                required
-                minLength={6}
-                value={setupPw1}
-                onChange={(e) => setSetupPw1(e.target.value)}
-                placeholder="••••••••"
-                autoComplete="new-password"
-                className="w-full border border-[#CFD7D3] bg-[#F8FAF9] px-4 py-3 text-sm text-[#101613] focus:border-[var(--accent)] focus:bg-white focus:outline-none"
-                style={{ borderRadius: 'var(--radius-btn)' }}
-              />
+              <div className="relative">
+                <input
+                  id="cf-setup-pw1"
+                  type={showSetupPw1 ? 'text' : 'password'}
+                  required
+                  minLength={6}
+                  value={setupPw1}
+                  onChange={(e) => setSetupPw1(e.target.value)}
+                  placeholder="••••••••"
+                  autoComplete="new-password"
+                  autoCapitalize="none"
+                  autoCorrect="off"
+                  spellCheck={false}
+                  className="w-full border border-[#CFD7D3] bg-[#F8FAF9] ps-4 pe-11 py-3 text-sm text-[#101613] focus:border-[var(--accent)] focus:bg-white focus:outline-none"
+                  style={{ borderRadius: 'var(--radius-btn)' }}
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowSetupPw1((v) => !v)}
+                  aria-label={showSetupPw1 ? t.pwHide : t.pwShow}
+                  className="absolute end-2 top-1/2 -translate-y-1/2 inline-flex h-8 w-8 items-center justify-center rounded text-[#67716B] hover:text-[#101613] cursor-pointer"
+                >
+                  {showSetupPw1 ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                </button>
+              </div>
             </div>
             <div>
               <label htmlFor="cf-setup-pw2" className="block text-xs font-medium uppercase tracking-wider text-[#5E6862] mb-1.5">
                 {t.admPw2New}
               </label>
-              <input
-                id="cf-setup-pw2"
-                type="password"
-                required
-                minLength={6}
-                value={setupPw2}
-                onChange={(e) => setSetupPw2(e.target.value)}
-                placeholder="••••••••"
-                autoComplete="new-password"
-                className="w-full border border-[#CFD7D3] bg-[#F8FAF9] px-4 py-3 text-sm text-[#101613] focus:border-[var(--accent)] focus:bg-white focus:outline-none"
-                style={{ borderRadius: 'var(--radius-btn)' }}
-              />
+              <div className="relative">
+                <input
+                  id="cf-setup-pw2"
+                  type={showSetupPw2 ? 'text' : 'password'}
+                  required
+                  minLength={6}
+                  value={setupPw2}
+                  onChange={(e) => setSetupPw2(e.target.value)}
+                  placeholder="••••••••"
+                  autoComplete="new-password"
+                  autoCapitalize="none"
+                  autoCorrect="off"
+                  spellCheck={false}
+                  className="w-full border border-[#CFD7D3] bg-[#F8FAF9] ps-4 pe-11 py-3 text-sm text-[#101613] focus:border-[var(--accent)] focus:bg-white focus:outline-none"
+                  style={{ borderRadius: 'var(--radius-btn)' }}
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowSetupPw2((v) => !v)}
+                  aria-label={showSetupPw2 ? t.pwHide : t.pwShow}
+                  className="absolute end-2 top-1/2 -translate-y-1/2 inline-flex h-8 w-8 items-center justify-center rounded text-[#67716B] hover:text-[#101613] cursor-pointer"
+                >
+                  {showSetupPw2 ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                </button>
+              </div>
             </div>
             {errorMsg && <p className="text-sm font-medium text-red-700">{errorMsg}</p>}
             <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5 sm:gap-3 pt-1">
@@ -444,14 +492,25 @@ export const SearchOverlay: React.FC<SearchOverlayProps> = ({
                 <input
                   ref={step2InputRef}
                   id="admin-step2-password"
-                  type="password"
+                  type={showStep2Pw ? 'text' : 'password'}
                   value={step2Password}
                   onChange={(e) => setStep2Password(e.target.value)}
                   placeholder="••••••••"
                   autoComplete="current-password"
-                  className="w-full border border-[#CFD7D3] bg-[#F8FAF9] ps-10 pe-4 py-3 text-sm text-[#101613] focus:border-[var(--accent)] focus:bg-white focus:outline-none"
+                  autoCapitalize="none"
+                  autoCorrect="off"
+                  spellCheck={false}
+                  className="w-full border border-[#CFD7D3] bg-[#F8FAF9] ps-10 pe-11 py-3 text-sm text-[#101613] focus:border-[var(--accent)] focus:bg-white focus:outline-none"
                   style={{ borderRadius: 'var(--radius-btn)' }}
                 />
+                <button
+                  type="button"
+                  onClick={() => setShowStep2Pw((v) => !v)}
+                  aria-label={showStep2Pw ? t.pwHide : t.pwShow}
+                  className="absolute end-2 top-1/2 -translate-y-1/2 inline-flex h-8 w-8 items-center justify-center rounded text-[#67716B] hover:text-[#101613] cursor-pointer"
+                >
+                  {showStep2Pw ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                </button>
               </div>
             </div>
             {errorMsg && <p className="text-sm font-medium text-red-700">{errorMsg}</p>}

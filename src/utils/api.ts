@@ -23,11 +23,29 @@ export function getAdminToken(): string | null {
 }
 
 function authHeaders(extra?: Record<string, string>): Record<string, string> {
-  const headers: Record<string, string> = { ...(extra ?? {}) };
+  const headers: Record<string, string> = {
+    'X-Requested-With': 'bitburger-admin',
+    ...(extra ?? {}),
+  };
   if (adminToken) {
     headers.Authorization = `Bearer ${adminToken}`;
   }
   return headers;
+}
+
+export async function apiCheckAdminSession(): Promise<boolean> {
+  try {
+    const res = await fetch('/api/auth/session', {
+      headers: authHeaders(),
+      credentials: 'include',
+      cache: 'no-store',
+    });
+    if (!res.ok) return false;
+    const json = (await res.json()) as { authenticated?: boolean };
+    return Boolean(json.authenticated);
+  } catch {
+    return false;
+  }
 }
 
 export async function checkCloudflareStatus(): Promise<BackendStatus> {
@@ -148,7 +166,8 @@ export async function apiAuthBootstrap(
 ): Promise<{ ok: boolean; token?: string; updatedAt?: string; error?: string }> {
   const res = await fetch('/api/auth/bootstrap', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'bitburger-admin' },
+    credentials: 'include',
     body: JSON.stringify({ step1Password, step2Password }),
   });
   const json = (await res.json().catch(() => ({}))) as {
@@ -166,38 +185,67 @@ export async function apiAuthBootstrap(
 
 export async function apiAuthStep1(
   password: string
-): Promise<{ ok: boolean; challengeToken?: string; locked?: boolean }> {
-  const res = await fetch('/api/auth/step1', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ password }),
-  });
-  if (res.status === 429) return { ok: false, locked: true };
-  if (!res.ok) return { ok: false };
-  return (await res.json()) as { ok: boolean; challengeToken?: string };
+): Promise<{ ok: boolean; challengeToken?: string; locked?: boolean; error?: string }> {
+  try {
+    const res = await fetch('/api/auth/step1', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'bitburger-admin' },
+      credentials: 'include',
+      body: JSON.stringify({ password }),
+    });
+    if (res.status === 429) return { ok: false, locked: true };
+    const json = (await res.json().catch(() => ({}))) as {
+      ok?: boolean;
+      challengeToken?: string;
+      error?: string;
+    };
+    if (!res.ok) return { ok: false, error: json.error ?? `HTTP ${res.status}` };
+    return { ok: Boolean(json.ok), challengeToken: json.challengeToken };
+  } catch {
+    return { ok: false, error: 'NETWORK_ERROR' };
+  }
 }
 
 export async function apiAuthStep2(
   challengeToken: string,
   password: string
-): Promise<{ ok: boolean; token?: string; locked?: boolean }> {
-  const res = await fetch('/api/auth/step2', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ challengeToken, password }),
-  });
-  if (res.status === 429) return { ok: false, locked: true };
-  if (!res.ok) return { ok: false };
-  const json = (await res.json()) as { ok: boolean; token?: string };
-  if (json.ok && json.token) {
-    setAdminToken(json.token);
+): Promise<{ ok: boolean; token?: string; locked?: boolean; expired?: boolean; error?: string }> {
+  try {
+    const res = await fetch('/api/auth/step2', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'bitburger-admin' },
+      credentials: 'include',
+      body: JSON.stringify({ challengeToken, password }),
+    });
+    if (res.status === 429) return { ok: false, locked: true };
+    const json = (await res.json().catch(() => ({}))) as {
+      ok?: boolean;
+      token?: string;
+      error?: string;
+    };
+    if (res.status === 401 && json.error === 'Challenge expired') {
+      return { ok: false, expired: true, error: json.error };
+    }
+    if (res.status >= 500) {
+      return { ok: false, error: json.error ?? `HTTP ${res.status}` };
+    }
+    if (!res.ok) return { ok: false };
+    if (json.ok && json.token) {
+      setAdminToken(json.token);
+    }
+    return { ok: Boolean(json.ok), token: json.token };
+  } catch {
+    return { ok: false, error: 'NETWORK_ERROR' };
   }
-  return json;
 }
 
 export async function apiAuthLogout(): Promise<void> {
   try {
-    await fetch('/api/auth/logout', { method: 'POST', headers: authHeaders() });
+    await fetch('/api/auth/logout', {
+      method: 'POST',
+      headers: authHeaders(),
+      credentials: 'include',
+    });
   } catch {
     // ignore
   } finally {
@@ -212,6 +260,7 @@ export async function apiChangePasswords(input: {
   const res = await fetch('/api/auth/passwords', {
     method: 'PUT',
     headers: authHeaders({ 'Content-Type': 'application/json' }),
+    credentials: 'include',
     body: JSON.stringify(input),
   });
   const json = (await res.json().catch(() => ({}))) as {
@@ -230,6 +279,7 @@ export async function apiAdminLoadData(): Promise<{
 }> {
   const res = await fetch('/api/admin/data', {
     headers: authHeaders(),
+    credentials: 'include',
     cache: 'no-store',
   });
   if (!res.ok) throw new Error('Unauthorized');
@@ -244,8 +294,10 @@ export async function apiAdminSaveSite(site: MosqueSiteData): Promise<void> {
   const res = await fetch('/api/admin/site', {
     method: 'PUT',
     headers: authHeaders({ 'Content-Type': 'application/json' }),
+    credentials: 'include',
     body: JSON.stringify({ site }),
   });
+  if (res.status === 401) throw new Error('UNAUTHORIZED');
   if (!res.ok) throw new Error('Failed to save site');
 }
 
@@ -253,6 +305,7 @@ export async function apiAdminToggleInquiry(id: string, resolved: boolean): Prom
   const res = await fetch(`/api/admin/inquiries/${encodeURIComponent(id)}`, {
     method: 'PATCH',
     headers: authHeaders({ 'Content-Type': 'application/json' }),
+    credentials: 'include',
     body: JSON.stringify({ resolved }),
   });
   if (!res.ok) throw new Error('Failed to update inquiry');
@@ -262,6 +315,7 @@ export async function apiAdminDeleteInquiry(id: string): Promise<void> {
   const res = await fetch(`/api/admin/inquiries/${encodeURIComponent(id)}`, {
     method: 'DELETE',
     headers: authHeaders(),
+    credentials: 'include',
   });
   if (!res.ok) throw new Error('Failed to delete inquiry');
 }
@@ -272,6 +326,7 @@ export async function apiUploadFile(file: File): Promise<PdfAttachment> {
   const res = await fetch('/api/admin/files', {
     method: 'POST',
     headers: authHeaders(),
+    credentials: 'include',
     body: fd,
   });
   if (!res.ok) throw new Error('Upload failed');
@@ -296,6 +351,7 @@ export async function apiDeleteFile(id: string): Promise<void> {
     await fetch(`/api/admin/files/${encodeURIComponent(id)}`, {
       method: 'DELETE',
       headers: authHeaders(),
+      credentials: 'include',
     });
   } catch {
     // ignore
@@ -306,6 +362,7 @@ export async function apiAdminReset(): Promise<void> {
   const res = await fetch('/api/admin/reset', {
     method: 'POST',
     headers: authHeaders(),
+    credentials: 'include',
   });
   if (!res.ok) throw new Error('Reset failed');
 }
