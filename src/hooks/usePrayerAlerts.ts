@@ -224,13 +224,13 @@ export function usePrayerAlerts(lang: Lang, onNotify: (msg: string) => void) {
   useEffect(() => {
     if (typeof navigator === 'undefined' || !('serviceWorker' in navigator)) return;
     const onMessage = (event: MessageEvent) => {
-      const data = event.data as { type?: string; kind?: string } | undefined;
+      const data = event.data as { type?: string; kind?: string; prayerKey?: string } | undefined;
       if (data?.type !== 'PRAYER_PUSH_AUDIO') return;
       if (!settings.playSound) return;
       if (data.kind === 'pre') {
         playPreReminderChime();
       } else {
-        void playAdhanAudio();
+        void playAdhanAudio(data.prayerKey);
       }
     };
     navigator.serviceWorker.addEventListener('message', onMessage);
@@ -513,8 +513,8 @@ export function usePrayerAlerts(lang: Lang, onNotify: (msg: string) => void) {
     const msg = t.alertExactBody.replace('{prayer}', nextPrayer.label);
     onNotify(msg);
     await showBrowserNotification(t.alertExactTitle.replace('{prayer}', nextPrayer.label), msg, 'prayer-test-adhan');
-    await playAdhanAudio();
-  }, [isPlaying, nextPrayer.label, t, onNotify]);
+    await playAdhanAudio(nextPrayer.key);
+  }, [isPlaying, nextPrayer.key, nextPrayer.label, t, onNotify]);
 
   const uploadCustomAdhan = useCallback(
     async (file: File) => {
@@ -586,7 +586,7 @@ export function usePrayerAlerts(lang: Lang, onNotify: (msg: string) => void) {
             const title = t.alertExactTitle.replace('{prayer}', label);
             const body = t.alertExactBody.replace('{prayer}', label);
             onNotify(body);
-            if (settings.playSound) void playAdhanAudio();
+            if (settings.playSound) void playAdhanAudio(key);
             if (!pushActive) {
               void showBrowserNotification(title, body, exactId);
             }

@@ -125,13 +125,18 @@ export function playPreReminderChime(): void {
   }
 }
 
+export const DEFAULT_ADHAN_URL = '/audio/adhan.mp3';
+export const DEFAULT_FAJR_ADHAN_URL = '/audio/adhan-fajr.mp3';
+
 /**
- * Plays a calm synthesized harmonic call (Maqam Hijaz inspired) OR the user's saved MP3 Adhan.
+ * Plays the user's saved custom MP3 Adhan, or the built-in authentic Public Domain Adhan
+ * (Nasser al-Qatami for Dhuhr/Asr/Maghrib/Isha; Mishary Rashid al-Afasy for Fajr).
+ * Falls back to a calm Web Audio chime only if audio playback fails offline.
  */
-export async function playAdhanAudio(): Promise<boolean> {
+export async function playAdhanAudio(prayerKey?: string): Promise<boolean> {
   stopAdhanAudio();
 
-  // Prefer user-uploaded real Adhan MP3 if present in IndexedDB
+  // 1. Prefer user-uploaded custom Adhan MP3 if present in IndexedDB
   try {
     const blob = await getBinaryFile(CUSTOM_ADHAN_KEY);
     if (blob) {
@@ -150,7 +155,22 @@ export async function playAdhanAudio(): Promise<boolean> {
     stopAdhanAudio();
   }
 
-  // Fallback: reverent harmonic chime sequence (~14s) via Web Audio API
+  // 2. Built-in real human-voiced Public Domain Adhan MP3 (served locally from /audio/)
+  try {
+    const src = prayerKey === 'fajr' ? DEFAULT_FAJR_ADHAN_URL : DEFAULT_ADHAN_URL;
+    const audio = new Audio(src);
+    audio.preload = 'auto';
+    activeAudioEl = audio;
+    audio.addEventListener('ended', () => stopAdhanAudio());
+    audio.addEventListener('error', () => stopAdhanAudio());
+    setPlaying(true);
+    await audio.play();
+    return true;
+  } catch {
+    stopAdhanAudio();
+  }
+
+  // 3. Last-resort fallback: reverent harmonic chime sequence (~14s) via Web Audio API
   const ctx = getAudioContext();
   if (!ctx) return false;
   activeAudioCtx = ctx;
