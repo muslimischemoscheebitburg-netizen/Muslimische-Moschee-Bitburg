@@ -1,6 +1,6 @@
 // Lean, Cloudflare-compatible Service Worker for Bitburger Moschee PWA
 // Bump CACHE_VERSION whenever you want to invalidate all cached assets.
-const CACHE_VERSION = 'bitburger-moschee-v2';
+const CACHE_VERSION = 'bitburger-moschee-v3';
 const STATIC_PRECACHE = [
   '/',
   '/index.html',
@@ -33,6 +33,19 @@ self.addEventListener('activate', (event) => {
         )
       )
       .then(() => self.clients.claim())
+  );
+});
+
+self.addEventListener('notificationclick', (event) => {
+  event.notification.close();
+  event.waitUntil(
+    self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clientList) => {
+      for (const client of clientList) {
+        if ('focus' in client) return client.focus();
+      }
+      if (self.clients.openWindow) return self.clients.openWindow('/#erinnerungen');
+      return undefined;
+    })
   );
 });
 

@@ -12,11 +12,17 @@ import {
 } from './components/ModernEventsAndContact';
 import { ModernHeader } from './components/ModernHeader';
 import { PdfPreviewModal } from './components/PdfPreviewModal';
+import {
+  AdhanPlayingBanner,
+  PrayerAlertsPanel,
+  PrayerConsentModal,
+} from './components/PrayerAlertsPanel';
 import { PrayerPdfSection } from './components/PrayerPdfSection';
 import { QuranVersesBand } from './components/QuranVersesBand';
 import { ResilientImage } from './components/ResilientImage';
 import { SearchOverlay } from './components/SearchAndAdminAuth';
 import { ACCENT_PRESETS, createInitialSiteData, upgradeLegacyMedia } from './data/defaults';
+import { usePrayerAlerts } from './hooks/usePrayerAlerts';
 import { MONTH_NAMES, UI_TEXT } from './i18n/translations';
 import {
   AdminAuthHashes,
@@ -93,6 +99,7 @@ export function App() {
   };
 
   const notify = useCallback((msg: string) => setToast(msg), []);
+  const prayerAlerts = usePrayerAlerts(lang, notify);
 
   // Detect Cloudflare D1/R2 backend & restore persistent admin session on startup
   useEffect(() => {
@@ -443,8 +450,18 @@ export function App() {
           title={pdfPreview?.title ?? ''}
           onClose={() => setPdfPreview(null)}
         />
+        <AdhanPlayingBanner
+          lang={lang}
+          visible={prayerAlerts.isPlaying}
+          prayerLabel={prayerAlerts.nextPrayer.label}
+          onStop={prayerAlerts.stopAudio}
+        />
         {toast && (
-          <div role="status" aria-live="polite" className="fixed bottom-5 end-5 z-50 flex items-center gap-3 rounded-lg bg-[#071B15] px-4 py-3 text-sm text-white shadow-xl">
+          <div
+            role="status"
+            aria-live="polite"
+            className={`fixed ${prayerAlerts.isPlaying ? 'bottom-24' : 'bottom-5'} end-5 z-50 flex items-center gap-3 rounded-lg bg-[#071B15] px-4 py-3 text-sm text-white shadow-xl`}
+          >
             <span>{toast}</span>
             <button type="button" onClick={() => setToast(null)} className="text-white/70 hover:text-white cursor-pointer">
               <X className="h-4 w-4" />
@@ -612,6 +629,28 @@ export function App() {
           lang={lang}
           khutba={siteData.khutba}
           monthlyPdfs={siteData.monthlyPdfs}
+          alertsPanel={
+            <PrayerAlertsPanel
+              lang={lang}
+              settings={prayerAlerts.settings}
+              permission={prayerAlerts.permission}
+              notificationsSupported={prayerAlerts.notificationsSupported}
+              prayerList={prayerAlerts.prayerList}
+              nextPrayer={prayerAlerts.nextPrayer}
+              isPlaying={prayerAlerts.isPlaying}
+              customFileName={prayerAlerts.customFileName}
+              onToggleMaster={prayerAlerts.requestPermissionAndEnable}
+              onTogglePrayer={prayerAlerts.togglePrayer}
+              onChangeLead={prayerAlerts.setLeadMinutes}
+              onToggleSound={prayerAlerts.toggleSound}
+              onToggleExact={prayerAlerts.toggleExact}
+              onTestPre={prayerAlerts.triggerTestPreAlert}
+              onTestAdhan={prayerAlerts.triggerTestAdhan}
+              onStopAudio={prayerAlerts.stopAudio}
+              onUploadAudio={prayerAlerts.uploadCustomAdhan}
+              onRemoveAudio={prayerAlerts.clearCustomAdhan}
+            />
+          }
           onPreviewPdf={handlePreviewMonthPdf}
           onNotify={notify}
         />
@@ -717,8 +756,26 @@ export function App() {
         onClose={() => setLegalTab(null)}
       />
 
+      <PrayerConsentModal
+        lang={lang}
+        open={!prayerAlerts.settings.consentDecided && !searchOpen && !donateOpen && !legalTab && !pdfPreview}
+        onAccept={prayerAlerts.acceptConsent}
+        onDecline={prayerAlerts.declineConsent}
+      />
+
+      <AdhanPlayingBanner
+        lang={lang}
+        visible={prayerAlerts.isPlaying}
+        prayerLabel={prayerAlerts.nextPrayer.label}
+        onStop={prayerAlerts.stopAudio}
+      />
+
       {toast && (
-        <div role="status" aria-live="polite" className="fixed bottom-5 end-5 z-50 flex items-center gap-3 rounded-lg bg-[#071B15] px-4 py-3 text-sm text-white shadow-xl">
+        <div
+          role="status"
+          aria-live="polite"
+          className={`fixed ${prayerAlerts.isPlaying ? 'bottom-24' : 'bottom-5'} end-5 z-50 flex items-center gap-3 rounded-lg bg-[#071B15] px-4 py-3 text-sm text-white shadow-xl`}
+        >
           <span>{toast}</span>
           <button type="button" onClick={() => setToast(null)} aria-label={t.closeLabel} className="text-white/70 hover:text-white cursor-pointer">
             <X className="h-4 w-4" />

@@ -9,6 +9,7 @@ interface PrayerPdfSectionProps {
   lang: Lang;
   khutba: KhutbaConfig;
   monthlyPdfs: MonthlyPrayerPdf[];
+  alertsPanel?: React.ReactNode;
   onPreviewPdf: (month: MonthlyPrayerPdf) => void;
   onNotify: (msg: string) => void;
 }
@@ -17,6 +18,7 @@ export const PrayerPdfSection: React.FC<PrayerPdfSectionProps> = ({
   lang,
   khutba,
   monthlyPdfs,
+  alertsPanel,
   onPreviewPdf,
   onNotify,
 }) => {
@@ -133,6 +135,8 @@ export const PrayerPdfSection: React.FC<PrayerPdfSectionProps> = ({
             </div>
           </div>
         </div>
+
+        {alertsPanel}
 
         {/* 12 Monthly PDF Cards */}
         <div className="mt-8 sm:mt-10 grid grid-cols-2 gap-3 sm:gap-4 md:grid-cols-3 lg:grid-cols-4">
