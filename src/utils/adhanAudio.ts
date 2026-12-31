@@ -125,12 +125,12 @@ export function playPreReminderChime(): void {
   }
 }
 
-export const DEFAULT_ADHAN_URL = '/audio/adhan.mp3';
+export const DEFAULT_ADHAN_URL = '/audio/adhan.mp3?v=saad';
 export const DEFAULT_FAJR_ADHAN_URL = '/audio/adhan-fajr.mp3';
 
 /**
- * Plays the user's saved custom MP3 Adhan, or the built-in authentic Public Domain Adhan
- * (Nasser al-Qatami for Dhuhr/Asr/Maghrib/Isha; Mishary Rashid al-Afasy for Fajr).
+ * Plays the user's saved custom MP3 Adhan, or the built-in authentic Adhan
+ * (Saad Al-Ghamdi for Dhuhr/Asr/Maghrib/Isha & preview; Mishary Rashid al-Afasy for Fajr).
  * Falls back to a calm Web Audio chime only if audio playback fails offline.
  */
 export async function playAdhanAudio(prayerKey?: string): Promise<boolean> {

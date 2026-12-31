@@ -542,8 +542,8 @@ export function usePrayerAlerts(lang: Lang, onNotify: (msg: string) => void) {
     const msg = t.alertExactBody.replace('{prayer}', nextPrayer.label);
     onNotify(msg);
     await showBrowserNotification(t.alertExactTitle.replace('{prayer}', nextPrayer.label), msg, 'prayer-test-adhan');
-    await playAdhanAudio(nextPrayer.key);
-  }, [isPlaying, nextPrayer.key, nextPrayer.label, t, onNotify]);
+    await playAdhanAudio();
+  }, [isPlaying, nextPrayer.label, t, onNotify]);
 
   const uploadCustomAdhan = useCallback(
     async (file: File) => {

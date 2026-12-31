@@ -1,6 +1,6 @@
 // Lean, Cloudflare-compatible Service Worker for Bitburger Moschee PWA
 // Bump CACHE_VERSION whenever you want to invalidate all cached assets.
-const CACHE_VERSION = 'bitburger-moschee-v4';
+const CACHE_VERSION = 'bitburger-moschee-v5';
 const STATIC_PRECACHE = [
   '/',
   '/index.html',
