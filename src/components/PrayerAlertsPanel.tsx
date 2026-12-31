@@ -138,7 +138,7 @@ export const PrayerAlertsPanel: React.FC<PrayerAlertsPanelProps> = ({
               type="button"
               onClick={() => onTogglePrayer(p.key)}
               aria-pressed={selected}
-              className={`min-h-[56px] p-3 text-start transition-colors border cursor-pointer flex items-center justify-between gap-2 ${
+              className={`min-h-[58px] p-3 text-start transition-colors border cursor-pointer flex items-center justify-between gap-2 last:col-span-2 sm:last:col-span-1 ${
                 active
                   ? 'bg-white border-[var(--accent)] text-[#101613]'
                   : selected
@@ -148,7 +148,7 @@ export const PrayerAlertsPanel: React.FC<PrayerAlertsPanelProps> = ({
               style={{ borderRadius: 'var(--radius-btn)' }}
             >
               <div className="min-w-0">
-                <p className="text-xs font-semibold truncate">{p.label}</p>
+                <p className="text-xs font-semibold leading-snug">{p.label}</p>
                 <p className="font-mono-nums text-base font-semibold">{p.timeText}</p>
               </div>
               {selected ? (
@@ -195,7 +195,7 @@ export const PrayerAlertsPanel: React.FC<PrayerAlertsPanelProps> = ({
               type="button"
               onClick={onToggleExact}
               aria-pressed={settings.notifyAtExact}
-              className={`inline-flex min-h-[40px] items-center gap-1.5 px-3 py-2 text-xs font-medium border cursor-pointer whitespace-nowrap ${
+              className={`inline-flex min-h-[40px] items-center gap-1.5 px-3 py-2 text-xs font-medium text-start leading-snug border cursor-pointer ${
                 settings.notifyAtExact
                   ? 'accent-bg-soft border-[var(--accent)] accent-text'
                   : 'bg-white border-[#DCE2DF] text-[#525C56]'
@@ -203,14 +203,14 @@ export const PrayerAlertsPanel: React.FC<PrayerAlertsPanelProps> = ({
               style={{ borderRadius: 'var(--radius-btn)' }}
             >
               <Bell className="h-3.5 w-3.5 shrink-0" />
-              {t.alertAtExactLabel}
+              <span>{t.alertAtExactLabel}</span>
             </button>
 
             <button
               type="button"
               onClick={onToggleSound}
               aria-pressed={settings.playSound}
-              className={`inline-flex min-h-[40px] items-center gap-1.5 px-3 py-2 text-xs font-medium border cursor-pointer whitespace-nowrap ${
+              className={`inline-flex min-h-[40px] items-center gap-1.5 px-3 py-2 text-xs font-medium text-start leading-snug border cursor-pointer ${
                 settings.playSound
                   ? 'accent-bg-soft border-[var(--accent)] accent-text'
                   : 'bg-white border-[#DCE2DF] text-[#525C56]'
@@ -222,7 +222,7 @@ export const PrayerAlertsPanel: React.FC<PrayerAlertsPanelProps> = ({
               ) : (
                 <VolumeX className="h-3.5 w-3.5 shrink-0" />
               )}
-              {settings.playSound ? t.alertSoundOn : t.alertSoundOff}
+              <span>{settings.playSound ? t.alertSoundOn : t.alertSoundOff}</span>
             </button>
           </div>
         </div>
@@ -317,7 +317,7 @@ export const AdhanPlayingBanner: React.FC<{
   return (
     <div
       role="alert"
-      className="fixed bottom-4 inset-x-4 sm:inset-x-auto sm:left-1/2 sm:-translate-x-1/2 z-50 flex items-center justify-between gap-4 rounded-xl bg-[#071B15] border border-[#D8BC79]/40 px-4 py-3 text-white shadow-2xl sm:min-w-[340px]"
+      className="fixed bottom-4 inset-x-3 sm:inset-x-auto sm:left-1/2 sm:-translate-x-1/2 z-50 flex items-center justify-between gap-4 rounded-xl bg-[#071B15] border border-[#D8BC79]/40 px-4 py-3 text-white shadow-2xl sm:min-w-[340px]"
     >
       <div className="flex items-center gap-3 min-w-0">
         <Volume2 className="h-5 w-5 text-[#D8BC79] shrink-0" />

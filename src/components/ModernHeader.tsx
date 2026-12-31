@@ -40,10 +40,10 @@ export const ModernHeader: React.FC<ModernHeaderProps> = ({
 
   return (
     <header className="sticky top-0 z-40 border-b border-[#E1E6E3] bg-white/95 backdrop-blur-md">
-      <div className="mx-auto flex h-16 max-w-6xl items-center justify-between gap-2 sm:gap-6 px-3.5 sm:px-8">
+      <div className="mx-auto flex h-16 max-w-6xl items-center justify-between gap-2 sm:gap-6 px-3 sm:px-8">
         <a
           href="#top"
-          className="font-display text-base sm:text-xl font-bold tracking-tight text-[#101613] truncate min-w-0"
+          className="font-display text-[15px] sm:text-xl font-bold tracking-tight text-[#101613] leading-tight min-w-0"
         >
           {siteName}
         </a>
@@ -74,7 +74,7 @@ export const ModernHeader: React.FC<ModernHeaderProps> = ({
                 onClick={() => onChangeLang(opt.id)}
                 aria-label={opt.aria}
                 aria-pressed={lang === opt.id}
-                className={`min-h-[32px] px-2 sm:px-2.5 py-1 text-xs font-semibold rounded-md transition-colors cursor-pointer whitespace-nowrap ${
+                className={`min-h-[32px] px-1.5 sm:px-2.5 py-1 text-[11px] sm:text-xs font-semibold rounded-md transition-colors cursor-pointer whitespace-nowrap ${
                   lang === opt.id
                     ? 'bg-[#071B15] text-white'
                     : 'text-[#525C56] hover:text-[#101613]'

@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { CalculationMethod, Coordinates, Madhab, PrayerTimes } from 'adhan';
-import { Bell, Calendar, Clock, FileText, Moon, Sun, Sunrise, Sunset } from 'lucide-react';
+import { Bell, Calendar, Clock, FileText, MapPin, Moon, Sun, Sunrise, Sunset } from 'lucide-react';
 import {
   RAMADAN_2027_DAYS,
   berlinLocalTimeToDate,
@@ -13,6 +13,7 @@ import { getActiveKhutbaInfo } from '../utils/storage';
 interface TodayPrayerBoardProps {
   lang: Lang;
   khutba: KhutbaConfig;
+  address?: string;
 }
 
 type BoardSlotKey = 'fajr' | 'shuruk' | 'dhuhr' | 'asr' | 'maghrib' | 'isha';
@@ -156,8 +157,9 @@ function computeDaySlots(dateKey: string): {
   };
 }
 
-export const TodayPrayerBoard: React.FC<TodayPrayerBoardProps> = ({ lang, khutba }) => {
+export const TodayPrayerBoard: React.FC<TodayPrayerBoardProps> = ({ lang, khutba, address }) => {
   const t = UI_TEXT[lang];
+  const fullAddress = address || `${t.street}, ${t.postalCity}`;
   const [now, setNow] = useState<Date>(() => new Date());
 
   useEffect(() => {
@@ -292,8 +294,8 @@ export const TodayPrayerBoard: React.FC<TodayPrayerBoardProps> = ({ lang, khutba
             </div>
 
             {/* Centerpiece Live Countdown Banner */}
-            <div className="my-6 sm:my-7 rounded-xl bg-[#04140F]/65 border border-[#E3C98C]/28 p-4 sm:p-6">
-              <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-5">
+            <div className="my-5 sm:my-7 rounded-xl bg-[#04140F]/65 border border-[#E3C98C]/28 p-3.5 sm:p-6">
+              <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4 sm:gap-5">
                 <div className="min-w-0 text-center lg:text-start">
                   <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-[#E3C98C]">
                     {t.boardNextLabel}
@@ -318,8 +320,8 @@ export const TodayPrayerBoard: React.FC<TodayPrayerBoardProps> = ({ lang, khutba
                   <p className="text-[11px] uppercase tracking-[0.16em] text-white/60">
                     {t.boardTimeLeftLabel}
                   </p>
-                  <div dir="ltr" className="flex items-center gap-1.5 sm:gap-2.5">
-                    <div className="min-w-[60px] sm:min-w-[84px] rounded-lg bg-[#0B2A20] border border-[#E3C98C]/35 px-2 sm:px-3 py-2 text-center">
+                  <div dir="ltr" className="flex items-center gap-1 sm:gap-2.5">
+                    <div className="min-w-[54px] sm:min-w-[84px] rounded-lg bg-[#0B2A20] border border-[#E3C98C]/35 px-2 sm:px-3 py-2 text-center">
                       <p className="font-mono-nums text-2xl sm:text-4xl font-bold leading-none text-[#F2D99A]">
                         {String(hours).padStart(2, '0')}
                       </p>
@@ -327,8 +329,8 @@ export const TodayPrayerBoard: React.FC<TodayPrayerBoardProps> = ({ lang, khutba
                         {t.boardHoursShort}
                       </p>
                     </div>
-                    <span className="font-mono-nums text-xl sm:text-3xl font-bold text-[#E3C98C]/70">:</span>
-                    <div className="min-w-[60px] sm:min-w-[84px] rounded-lg bg-[#0B2A20] border border-[#E3C98C]/35 px-2 sm:px-3 py-2 text-center">
+                    <span className="font-mono-nums text-lg sm:text-3xl font-bold text-[#E3C98C]/70">:</span>
+                    <div className="min-w-[54px] sm:min-w-[84px] rounded-lg bg-[#0B2A20] border border-[#E3C98C]/35 px-2 sm:px-3 py-2 text-center">
                       <p className="font-mono-nums text-2xl sm:text-4xl font-bold leading-none text-[#F2D99A]">
                         {String(minutes).padStart(2, '0')}
                       </p>
@@ -336,8 +338,8 @@ export const TodayPrayerBoard: React.FC<TodayPrayerBoardProps> = ({ lang, khutba
                         {t.boardMinsShort}
                       </p>
                     </div>
-                    <span className="font-mono-nums text-xl sm:text-3xl font-bold text-[#E3C98C]/70">:</span>
-                    <div className="min-w-[60px] sm:min-w-[84px] rounded-lg bg-[#0B2A20] border border-white/15 px-2 sm:px-3 py-2 text-center">
+                    <span className="font-mono-nums text-lg sm:text-3xl font-bold text-[#E3C98C]/70">:</span>
+                    <div className="min-w-[54px] sm:min-w-[84px] rounded-lg bg-[#0B2A20] border border-white/15 px-2 sm:px-3 py-2 text-center">
                       <p className="font-mono-nums text-2xl sm:text-4xl font-bold leading-none text-white">
                         {String(seconds).padStart(2, '0')}
                       </p>
@@ -442,7 +444,14 @@ export const TodayPrayerBoard: React.FC<TodayPrayerBoardProps> = ({ lang, khutba
 
             {/* Footer Strip: Friday Khutba, Ramadan Imsak, Source & Quick Links */}
             <div className="mt-5 pt-4 border-t border-white/12 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 text-xs text-white/75">
-              <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5">
+              <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+                <a
+                  href="#galerie"
+                  className="inline-flex items-start gap-1.5 text-white hover:text-[#E3C98C] font-medium transition-colors"
+                >
+                  <MapPin className="h-3.5 w-3.5 text-[#E3C98C] shrink-0 mt-0.5" />
+                  <span className="break-words">{fullAddress}</span>
+                </a>
                 <span className="inline-flex items-center gap-1.5">
                   <span className="h-1.5 w-1.5 rounded-full bg-[#E3C98C]" aria-hidden="true" />
                   <span>
@@ -458,7 +467,7 @@ export const TodayPrayerBoard: React.FC<TodayPrayerBoardProps> = ({ lang, khutba
                     <strong className="font-mono-nums">{dayData.ramadanEntry.imsak}</strong>
                   </span>
                 )}
-                <span className="text-white/50">
+                <span className="text-white/55">
                   {dayData.today.isOfficial
                     ? t.officialTimesBadge.replace('2027', todayKey.slice(0, 4))
                     : t.boardAutoNote}

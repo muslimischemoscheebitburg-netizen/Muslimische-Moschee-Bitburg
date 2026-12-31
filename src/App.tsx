@@ -1,6 +1,5 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { ArrowRight, X } from 'lucide-react';
-import { AdminDashboard } from './components/AdminDashboard';
+import React, { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
+import { ArrowRight, MapPin, X } from 'lucide-react';
 import { DocumentsAndSchoolSection } from './components/DocumentsAndSchoolSection';
 import {
   ModernContactSection,
@@ -11,7 +10,13 @@ import {
   QiblaAndGallerySection,
 } from './components/ModernEventsAndContact';
 import { ModernHeader } from './components/ModernHeader';
-import { PdfPreviewModal } from './components/PdfPreviewModal';
+
+const AdminDashboard = lazy(() =>
+  import('./components/AdminDashboard').then((m) => ({ default: m.AdminDashboard }))
+);
+const PdfPreviewModal = lazy(() =>
+  import('./components/PdfPreviewModal').then((m) => ({ default: m.PdfPreviewModal }))
+);
 import {
   AdhanPlayingBanner,
   PrayerAlertsPanel,
@@ -424,41 +429,47 @@ export function App() {
   if (adminUnlocked) {
     return (
       <>
-        <AdminDashboard
-          lang={lang}
-          onChangeLang={setLang}
-          cloudOnline={cloudOnline}
-          hasR2={hasR2}
-          authMode={authMode}
-          data={siteData}
-          authHashes={authHashes}
-          onUpdateData={updateSiteData}
-          onUpdateAuth={updateAuth}
-          onToggleInquiry={handleToggleInquiry}
-          onDeleteInquiry={handleDeleteInquiry}
-          onPreviewPdf={(pdf, title) => setPdfPreview({ pdf, title })}
-          onResetAll={handleResetAll}
-          onLogout={() => {
-            if (cloudOnline) {
-              void apiAuthLogout();
-            } else {
-              try {
-                window.localStorage.removeItem('bitburger_moschee_local_admin_v1');
-              } catch {
-                // ignore
+        <Suspense fallback={<div className="min-h-screen flex items-center justify-center bg-[#F5F6F4] text-sm text-[#525C56]">…</div>}>
+          <AdminDashboard
+            lang={lang}
+            onChangeLang={setLang}
+            cloudOnline={cloudOnline}
+            hasR2={hasR2}
+            authMode={authMode}
+            data={siteData}
+            authHashes={authHashes}
+            onUpdateData={updateSiteData}
+            onUpdateAuth={updateAuth}
+            onToggleInquiry={handleToggleInquiry}
+            onDeleteInquiry={handleDeleteInquiry}
+            onPreviewPdf={(pdf, title) => setPdfPreview({ pdf, title })}
+            onResetAll={handleResetAll}
+            onLogout={() => {
+              if (cloudOnline) {
+                void apiAuthLogout();
+              } else {
+                try {
+                  window.localStorage.removeItem('bitburger_moschee_local_admin_v1');
+                } catch {
+                  // ignore
+                }
               }
-            }
-            setAdminUnlocked(false);
-            notify(t.toastAdminExit);
-          }}
-          onNotify={notify}
-        />
-        <PdfPreviewModal
-          lang={lang}
-          pdf={pdfPreview?.pdf ?? null}
-          title={pdfPreview?.title ?? ''}
-          onClose={() => setPdfPreview(null)}
-        />
+              setAdminUnlocked(false);
+              notify(t.toastAdminExit);
+            }}
+            onNotify={notify}
+          />
+        </Suspense>
+        {pdfPreview && (
+          <Suspense fallback={null}>
+            <PdfPreviewModal
+              lang={lang}
+              pdf={pdfPreview.pdf}
+              title={pdfPreview.title}
+              onClose={() => setPdfPreview(null)}
+            />
+          </Suspense>
+        )}
         <AdhanPlayingBanner
           lang={lang}
           visible={prayerAlerts.isPlaying}
@@ -618,20 +629,28 @@ export function App() {
                   {siteData.documents.length} {t.docsUnit}
                 </p>
               </div>
-              <div>
+              <div className="col-span-2 lg:col-span-1 pt-2 border-t border-white/10 lg:border-t-0 lg:pt-0">
                 <p className={`text-[11px] uppercase tracking-wider ${isLightHero ? 'text-[#67716B]' : 'text-white/60'}`}>
                   {t.statAddressLabel}
                 </p>
-                <p className="mt-0.5 text-sm sm:text-base font-medium truncate">
-                  {street}, {postalCity}
-                </p>
+                <a
+                  href="#galerie"
+                  className={`mt-0.5 inline-flex items-start gap-1.5 text-sm sm:text-base font-medium leading-snug hover:underline ${
+                    isLightHero ? 'text-[#101613]' : 'text-white'
+                  }`}
+                >
+                  <MapPin className={`h-4 w-4 shrink-0 mt-0.5 ${isLightHero ? 'accent-text' : 'text-[#E3C98C]'}`} />
+                  <span className="break-words">
+                    {street}, {postalCity}
+                  </span>
+                </a>
               </div>
             </div>
           </div>
         </section>
 
         {/* LIVE MOSQUE PRAYER TIMES BOARD (Today's Times + Countdown) */}
-        <TodayPrayerBoard lang={lang} khutba={siteData.khutba} />
+        <TodayPrayerBoard lang={lang} khutba={siteData.khutba} address={`${street}, ${postalCity}`} />
 
         {/* AUTHENTIC QURAN VERSES BAND (Mercy, Kindness, Respect) */}
         {siteData.design.showVersesSection && <QuranVersesBand lang={lang} />}
@@ -747,12 +766,16 @@ export function App() {
         onJumpToEvents={() => document.getElementById('kalender')?.scrollIntoView({ behavior: 'smooth' })}
       />
 
-      <PdfPreviewModal
-        lang={lang}
-        pdf={pdfPreview?.pdf ?? null}
-        title={pdfPreview?.title ?? ''}
-        onClose={() => setPdfPreview(null)}
-      />
+      {pdfPreview && (
+        <Suspense fallback={null}>
+          <PdfPreviewModal
+            lang={lang}
+            pdf={pdfPreview.pdf}
+            title={pdfPreview.title}
+            onClose={() => setPdfPreview(null)}
+          />
+        </Suspense>
+      )}
 
       <ModernDonationModal
         lang={lang}

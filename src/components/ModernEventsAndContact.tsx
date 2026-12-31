@@ -124,13 +124,13 @@ export const ModernEventsSection: React.FC<{
             </h2>
           </div>
 
-          <div className="flex flex-wrap gap-1.5">
+          <div className="-mx-5 px-5 sm:mx-0 sm:px-0 flex overflow-x-auto no-scrollbar sm:flex-wrap sm:overflow-visible gap-1.5 pb-1">
             {EVENT_CATEGORY_IDS.map((c) => (
               <button
                 key={c}
                 type="button"
                 onClick={() => setCat(c)}
-                className={`px-3.5 py-1.5 text-sm font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                className={`min-h-[40px] shrink-0 px-3.5 py-2 text-sm font-medium transition-colors cursor-pointer whitespace-nowrap ${
                   cat === c
                     ? 'bg-[#071B15] text-white'
                     : 'bg-white border border-[#DCE2DF] text-[#525C56] hover:text-[#101613]'
@@ -172,9 +172,9 @@ export const ModernEventsSection: React.FC<{
                       <Calendar className="h-3.5 w-3.5 accent-text shrink-0" />
                       {formatLocalizedDate(ev.date, lang)}
                     </p>
-                    <p className="flex items-center gap-2 font-mono-nums">
+                    <p className="flex flex-wrap items-center gap-x-2 gap-y-0.5 font-mono-nums">
                       <Clock className="h-3.5 w-3.5 accent-text shrink-0" />
-                      {ev.startTime}–{ev.endTime} · {loc}
+                      <span>{ev.startTime}–{ev.endTime} · {loc}</span>
                     </p>
                   </div>
                   <p className="mt-3 text-sm text-[#525C56] line-clamp-2">{desc}</p>
@@ -472,7 +472,7 @@ export const QiblaAndGallerySection: React.FC<{
                     />
                     <div className="absolute inset-x-0 bottom-0 p-3 sm:p-4 flex items-end justify-between gap-2 text-white">
                       <div className="min-w-0">
-                        <p className={`font-semibold leading-tight truncate ${isFeatured ? 'text-base sm:text-lg' : 'text-xs sm:text-sm'}`}>
+                        <p className={`font-semibold leading-snug line-clamp-2 ${isFeatured ? 'text-base sm:text-lg' : 'text-xs sm:text-sm'}`}>
                           {title}
                         </p>
                         {isFeatured && (
@@ -750,9 +750,9 @@ export const ModernContactSection: React.FC<{
           <dl className="mt-8 space-y-5 text-sm border-t border-[#DCE2DF] pt-6">
             <div className="flex gap-3">
               <MapPin className="h-5 w-5 accent-text shrink-0 mt-0.5" />
-              <div>
+              <div className="min-w-0">
                 <dt className="font-semibold text-[#101613]">{siteName}</dt>
-                <dd className="text-[#525C56]">
+                <dd className="text-[#525C56] break-words">
                   {overrides.association || t.association}
                   <br />
                   {overrides.street || t.street}, {overrides.postalCity || t.postalCity}
@@ -937,7 +937,7 @@ export const ModernFooter: React.FC<{
       <div className="border-t border-[#ECEFED] py-4 px-5 sm:px-8">
         <div className="mx-auto max-w-6xl flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1 text-xs text-[#79837D]">
           <span>© {new Date().getFullYear()} {siteName}</span>
-          <span>{overrides.street || t.street}, {overrides.postalCity || t.postalCity}</span>
+          <span className="break-words">{overrides.street || t.street}, {overrides.postalCity || t.postalCity}</span>
         </div>
       </div>
     </footer>
@@ -991,27 +991,27 @@ export const ModernDonationModal: React.FC<{
           </select>
         </div>
 
-        <div className="mt-5 rounded-lg border border-[#E1E6E3] bg-[#F8FAF9] p-4 space-y-2 text-sm">
-          <div className="flex justify-between gap-2">
-            <span className="text-[#67716B]">{t.recipientLabel}</span>
-            <span className="font-medium text-end text-[#101613]">{overrides.association || t.association}</span>
+        <div className="mt-5 rounded-lg border border-[#E1E6E3] bg-[#F8FAF9] p-4 space-y-2.5 text-sm">
+          <div className="flex flex-col sm:flex-row sm:justify-between gap-1 sm:gap-2">
+            <span className="text-[#67716B] shrink-0">{t.recipientLabel}</span>
+            <span className="font-medium sm:text-end text-[#101613] break-words">{overrides.association || t.association}</span>
           </div>
           {overrides.donationIban ? (
             <>
-              <div className="flex justify-between gap-2 items-center">
-                <span className="text-[#67716B]">IBAN</span>
+              <div className="flex flex-col sm:flex-row sm:justify-between gap-1 sm:gap-2 sm:items-center">
+                <span className="text-[#67716B] shrink-0">IBAN</span>
                 <button
                   type="button"
                   onClick={() => { navigator.clipboard?.writeText(overrides.donationIban || ''); onNotify(t.toastIbanCopied); }}
-                  className="font-mono-nums text-xs font-semibold accent-text hover:underline cursor-pointer"
+                  className="font-mono-nums text-xs sm:text-sm font-semibold accent-text hover:underline cursor-pointer break-all text-start sm:text-end"
                 >
                   {overrides.donationIban}
                 </button>
               </div>
               {overrides.donationBankName && (
-                <div className="flex justify-between gap-2">
-                  <span className="text-[#67716B]">{t.bankLabel}</span>
-                  <span>{overrides.donationBankName}</span>
+                <div className="flex flex-col sm:flex-row sm:justify-between gap-1 sm:gap-2">
+                  <span className="text-[#67716B] shrink-0">{t.bankLabel}</span>
+                  <span className="sm:text-end break-words">{overrides.donationBankName}</span>
                 </div>
               )}
             </>
@@ -1056,13 +1056,13 @@ export const ModernLegalModal: React.FC<{
           </button>
         </div>
 
-        <div className="mt-4 flex gap-5 border-b border-[#E1E6E3] text-sm">
+        <div className="mt-4 flex overflow-x-auto no-scrollbar gap-4 sm:gap-5 border-b border-[#E1E6E3] text-sm">
           {(['impressum', 'datenschutz', 'hinweise'] as const).map((key) => (
             <button
               key={key}
               type="button"
               onClick={() => onChangeTab(key)}
-              className={`pb-2.5 font-medium border-b-2 cursor-pointer ${
+              className={`pb-2.5 font-medium border-b-2 cursor-pointer whitespace-nowrap shrink-0 ${
                 tab === key ? 'border-[var(--accent)] accent-text' : 'border-transparent text-[#67716B]'
               }`}
             >
@@ -1074,13 +1074,13 @@ export const ModernLegalModal: React.FC<{
         <div className="mt-5 space-y-3 text-sm leading-relaxed text-[#353D39]">
           {tab === 'impressum' && (
             <>
-              <p className="font-semibold text-[#101613]">{overrides.association || t.association}</p>
-              <p>
+              <p className="font-semibold text-[#101613] break-words">{overrides.association || t.association}</p>
+              <p className="break-words">
                 {overrides.name || t.siteName}<br />
                 {overrides.street || t.street}<br />
                 {overrides.postalCity || t.postalCity}, {t.country}
               </p>
-              <p>{t.emailLabel}: {overrides.email || 'muslimische.moschee.bitburg@gmail.com'}</p>
+              <p className="break-all">{t.emailLabel}: {overrides.email || 'muslimische.moschee.bitburg@gmail.com'}</p>
               <p>{t.boardLabel}: {overrides.boardMembers || '—'}</p>
               <p>{t.registerLabel}: {overrides.registerInfo || '—'}</p>
             </>

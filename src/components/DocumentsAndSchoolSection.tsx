@@ -279,13 +279,13 @@ export const DocumentsAndSchoolSection: React.FC<DocumentsAndSchoolSectionProps>
 
             {activeDocument.pdf && (
               <div
-                className="mt-8 border border-[#DCE2DF] bg-[#F6F8F7] p-4 flex flex-wrap items-center justify-between gap-4"
+                className="mt-8 border border-[#DCE2DF] bg-[#F6F8F7] p-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4"
                 style={{ borderRadius: 'var(--radius-btn)' }}
               >
-                <div className="flex items-center gap-3 min-w-0">
-                  <FileText className="h-5 w-5 accent-text shrink-0" />
+                <div className="flex items-start sm:items-center gap-3 min-w-0">
+                  <FileText className="h-5 w-5 accent-text shrink-0 mt-0.5 sm:mt-0" />
                   <div className="min-w-0">
-                    <p className="truncate text-sm font-semibold text-[#101613]">
+                    <p className="break-words text-sm font-semibold text-[#101613] leading-snug">
                       {activeDocument.pdf.fileName}
                     </p>
                     <p className="text-xs text-[#67716B]">
@@ -302,17 +302,17 @@ export const DocumentsAndSchoolSection: React.FC<DocumentsAndSchoolSectionProps>
                         pickI18n(activeDocument.titleI18n, activeDocument.title, lang)
                       )
                     }
-                    className="inline-flex items-center gap-1.5 btn-outline-modern px-3 py-2 text-xs font-medium cursor-pointer"
+                    className="flex-1 sm:flex-initial inline-flex min-h-[40px] items-center justify-center gap-1.5 btn-outline-modern px-3.5 py-2 text-xs font-medium cursor-pointer"
                   >
-                    <Eye className="h-3.5 w-3.5" />
+                    <Eye className="h-3.5 w-3.5 shrink-0" />
                     {t.viewBtn}
                   </button>
                   <button
                     type="button"
                     onClick={() => handleDownloadPdf(activeDocument.pdf!)}
-                    className="inline-flex items-center gap-1.5 btn-accent px-3.5 py-2 text-xs font-medium cursor-pointer"
+                    className="flex-1 sm:flex-initial inline-flex min-h-[40px] items-center justify-center gap-1.5 btn-accent px-3.5 py-2 text-xs font-medium cursor-pointer"
                   >
-                    <Download className="h-3.5 w-3.5" />
+                    <Download className="h-3.5 w-3.5 shrink-0" />
                     {t.downloadBtn}
                   </button>
                 </div>

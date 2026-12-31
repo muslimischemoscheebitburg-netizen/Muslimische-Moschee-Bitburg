@@ -234,7 +234,7 @@ export const SearchOverlay: React.FC<SearchOverlayProps> = ({
           style={{ borderRadius: 'var(--radius-card)' }}
           onClick={(e) => e.stopPropagation()}
         >
-          <form onSubmit={handleSearchSubmit} className="flex items-center gap-3 border-b border-[#E1E6E3] px-5 py-4">
+          <form onSubmit={handleSearchSubmit} className="flex items-center gap-2 sm:gap-3 border-b border-[#E1E6E3] px-3.5 sm:px-5 py-3.5 sm:py-4">
             <Search className="h-5 w-5 text-[#5E6862] shrink-0" />
             <input
               ref={searchInputRef}

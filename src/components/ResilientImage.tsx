@@ -43,6 +43,8 @@ export const ResilientImage: React.FC<ResilientImageProps> = ({
       onError={() => setFailed(true)}
       className={className}
       loading={loading}
+      decoding="async"
+      fetchPriority={loading === 'eager' ? 'high' : undefined}
     />
   );
 };

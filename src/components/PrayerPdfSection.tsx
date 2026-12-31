@@ -85,7 +85,8 @@ export const PrayerPdfSection: React.FC<PrayerPdfSectionProps> = ({
   const uploadedCount = monthlyPdfs.filter((m) => m.pdf !== null).length;
 
   const [ramadanOpen, setRamadanOpen] = useState(false);
-  const [ramadanPreviewOpen, setRamadanPreviewOpen] = useState(true);
+  const [ramadanPreviewOpen, setRamadanPreviewOpen] = useState(false);
+  const [annualPreviewOpen, setAnnualPreviewOpen] = useState(false);
   const [inlinePreviewPage, setInlinePreviewPage] = useState<number>(() => {
     const m = new Date().getMonth() + 1;
     return Math.min(Math.max(1, m), 12);
@@ -187,16 +188,16 @@ export const PrayerPdfSection: React.FC<PrayerPdfSectionProps> = ({
                 !active.isSummer ? 'ring-2 ring-[var(--accent)] border-transparent' : ''
               }`}
             >
-              <div>
+              <div className="min-w-0">
                 <p className="flex items-center gap-2 text-sm font-semibold text-[#101613]">
-                  <Snowflake className="h-4 w-4 text-sky-700" />
+                  <Snowflake className="h-4 w-4 text-sky-700 shrink-0" />
                   {t.seasonWinterLong}
                 </p>
                 <p className="mt-0.5 text-xs text-[#5E6862]">
                   {!active.isSummer ? t.seasonWinterDesc : t.seasonWinterDescInactive}
                 </p>
               </div>
-              <span className="font-mono-nums text-2xl font-semibold text-[#101613]">
+              <span className="font-mono-nums text-2xl font-semibold text-[#101613] shrink-0">
                 {khutba.winterTime}
               </span>
             </div>
@@ -206,25 +207,25 @@ export const PrayerPdfSection: React.FC<PrayerPdfSectionProps> = ({
                 active.isSummer ? 'ring-2 ring-[var(--accent)] border-transparent' : ''
               }`}
             >
-              <div>
+              <div className="min-w-0">
                 <p className="flex items-center gap-2 text-sm font-semibold text-[#101613]">
-                  <Sun className="h-4 w-4 text-amber-600" />
+                  <Sun className="h-4 w-4 text-amber-600 shrink-0" />
                   {t.seasonSummerLong}
                 </p>
                 <p className="mt-0.5 text-xs text-[#5E6862]">
                   {active.isSummer ? t.seasonSummerDesc : t.seasonSummerDescInactive}
                 </p>
               </div>
-              <span className="font-mono-nums text-2xl font-semibold text-[#101613]">
+              <span className="font-mono-nums text-2xl font-semibold text-[#101613] shrink-0">
                 {khutba.summerTime}
               </span>
             </div>
           </div>
         </div>
 
-        {/* Full-Year 2027 PDF Download Bar + Live Inline Preview */}
+        {/* Full-Year 2027 PDF Download Bar + On-Demand Inline Preview */}
         <div className="mt-6 card-modern overflow-hidden bg-[#F8FAF9]">
-          <div className="p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 border-b border-[#E1E6E3]">
+          <div className={`p-4 sm:p-5 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4 ${annualPreviewOpen ? 'border-b border-[#E1E6E3]' : ''}`}>
             <div className="flex items-start gap-3.5 min-w-0">
               <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg accent-bg-soft accent-text">
                 <FileText className="h-5 w-5" />
@@ -238,7 +239,16 @@ export const PrayerPdfSection: React.FC<PrayerPdfSectionProps> = ({
                 </p>
               </div>
             </div>
-            <div className="flex items-center gap-2 shrink-0">
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => setAnnualPreviewOpen((v) => !v)}
+                aria-expanded={annualPreviewOpen}
+                className="flex-1 sm:flex-initial inline-flex min-h-[42px] items-center justify-center gap-1.5 btn-outline-modern px-4 py-2 text-xs sm:text-sm font-semibold cursor-pointer"
+              >
+                <Eye className="h-4 w-4 shrink-0" />
+                <span>{annualPreviewOpen ? t.ramadanHidePreview : t.ramadanPreviewPdf}</span>
+              </button>
               <button
                 type="button"
                 onClick={() =>
@@ -250,57 +260,59 @@ export const PrayerPdfSection: React.FC<PrayerPdfSectionProps> = ({
                     `${monthNames[Math.max(0, Math.min(11, inlinePreviewPage - 1))]} ${OFFICIAL_TIMETABLE_YEAR}`
                   )
                 }
-                className="flex-1 sm:flex-initial inline-flex min-h-[42px] items-center justify-center gap-1.5 btn-outline-modern px-4 py-2 text-xs sm:text-sm font-medium cursor-pointer whitespace-nowrap"
+                className="flex-1 sm:flex-initial inline-flex min-h-[42px] items-center justify-center gap-1.5 btn-outline-modern px-4 py-2 text-xs sm:text-sm font-medium cursor-pointer"
               >
                 <Eye className="h-4 w-4 shrink-0" />
-                {t.pdfFullscreen}
+                <span>{t.pdfFullscreen}</span>
               </button>
               <button
                 type="button"
                 onClick={() => handleDownloadAttachment(ANNUAL_PDF_ATTACHMENT)}
-                className="flex-1 sm:flex-initial inline-flex min-h-[42px] items-center justify-center gap-1.5 btn-accent px-4 py-2 text-xs sm:text-sm font-semibold cursor-pointer whitespace-nowrap"
+                className="w-full sm:w-auto inline-flex min-h-[42px] items-center justify-center gap-1.5 btn-accent px-4 py-2 text-xs sm:text-sm font-semibold cursor-pointer"
               >
                 <Download className="h-4 w-4 shrink-0" />
-                {t.downloadBtn}
+                <span>{t.downloadBtn}</span>
               </button>
             </div>
           </div>
 
-          <PdfCanvasViewer
-            lang={lang}
-            url={
-              monthlyPdfs[Math.max(0, Math.min(11, inlinePreviewPage - 1))]?.pdf?.url?.startsWith('/api/files/')
-                ? monthlyPdfs[Math.max(0, Math.min(11, inlinePreviewPage - 1))]!.pdf!.url!
-                : OFFICIAL_ANNUAL_PDF_URL
-            }
-            page={
-              monthlyPdfs[Math.max(0, Math.min(11, inlinePreviewPage - 1))]?.pdf?.url?.startsWith('/api/files/')
-                ? undefined
-                : inlinePreviewPage
-            }
-            onPageChange={(p) => {
-              const activePdf = monthlyPdfs[Math.max(0, Math.min(11, inlinePreviewPage - 1))]?.pdf;
-              if (!activePdf?.url?.startsWith('/api/files/')) {
-                setInlinePreviewPage(Math.min(Math.max(1, p), 12));
+          {annualPreviewOpen && (
+            <PdfCanvasViewer
+              lang={lang}
+              url={
+                monthlyPdfs[Math.max(0, Math.min(11, inlinePreviewPage - 1))]?.pdf?.url?.startsWith('/api/files/')
+                  ? monthlyPdfs[Math.max(0, Math.min(11, inlinePreviewPage - 1))]!.pdf!.url!
+                  : OFFICIAL_ANNUAL_PDF_URL
               }
-            }}
-            title={`${monthNames[Math.max(0, Math.min(11, inlinePreviewPage - 1))]} ${OFFICIAL_TIMETABLE_YEAR}`}
-            compact
-            maxWidth={780}
-            onOpenFullscreen={() => {
-              const activeMonth = monthlyPdfs[Math.max(0, Math.min(11, inlinePreviewPage - 1))];
-              const targetPdf = activeMonth?.pdf?.url?.startsWith('/api/files/')
-                ? activeMonth.pdf
-                : {
-                    ...ANNUAL_PDF_ATTACHMENT,
-                    url: `${OFFICIAL_ANNUAL_PDF_URL}#page=${inlinePreviewPage}`,
-                  };
-              handlePreviewDirect(
-                targetPdf,
-                `${monthNames[Math.max(0, Math.min(11, inlinePreviewPage - 1))]} ${OFFICIAL_TIMETABLE_YEAR}`
-              );
-            }}
-          />
+              page={
+                monthlyPdfs[Math.max(0, Math.min(11, inlinePreviewPage - 1))]?.pdf?.url?.startsWith('/api/files/')
+                  ? undefined
+                  : inlinePreviewPage
+              }
+              onPageChange={(p) => {
+                const activePdf = monthlyPdfs[Math.max(0, Math.min(11, inlinePreviewPage - 1))]?.pdf;
+                if (!activePdf?.url?.startsWith('/api/files/')) {
+                  setInlinePreviewPage(Math.min(Math.max(1, p), 12));
+                }
+              }}
+              title={`${monthNames[Math.max(0, Math.min(11, inlinePreviewPage - 1))]} ${OFFICIAL_TIMETABLE_YEAR}`}
+              compact
+              maxWidth={780}
+              onOpenFullscreen={() => {
+                const activeMonth = monthlyPdfs[Math.max(0, Math.min(11, inlinePreviewPage - 1))];
+                const targetPdf = activeMonth?.pdf?.url?.startsWith('/api/files/')
+                  ? activeMonth.pdf
+                  : {
+                      ...ANNUAL_PDF_ATTACHMENT,
+                      url: `${OFFICIAL_ANNUAL_PDF_URL}#page=${inlinePreviewPage}`,
+                    };
+                handlePreviewDirect(
+                  targetPdf,
+                  `${monthNames[Math.max(0, Math.min(11, inlinePreviewPage - 1))]} ${OFFICIAL_TIMETABLE_YEAR}`
+                );
+              }}
+            />
+          )}
         </div>
 
         {/* Featured Ramadan 2027 Special Card */}
@@ -334,18 +346,18 @@ export const PrayerPdfSection: React.FC<PrayerPdfSectionProps> = ({
                 <button
                   type="button"
                   onClick={() => handlePreviewDirect(RAMADAN_PDF_ATTACHMENT, t.ramadanTitle)}
-                  className="inline-flex min-h-[42px] items-center justify-center gap-2 rounded-lg border border-white/30 bg-white/10 px-4 py-2 text-xs sm:text-sm font-medium text-white hover:bg-white/20 cursor-pointer whitespace-nowrap"
+                  className="flex-1 sm:flex-initial inline-flex min-h-[42px] items-center justify-center gap-2 rounded-lg border border-white/30 bg-white/10 px-4 py-2 text-xs sm:text-sm font-medium text-white hover:bg-white/20 cursor-pointer"
                 >
                   <Eye className="h-4 w-4 shrink-0" />
-                  {t.ramadanViewPdf}
+                  <span>{t.ramadanViewPdf}</span>
                 </button>
                 <button
                   type="button"
                   onClick={() => handleDownloadAttachment(RAMADAN_PDF_ATTACHMENT)}
-                  className="inline-flex min-h-[42px] items-center justify-center gap-2 rounded-lg bg-[#E3C98C] px-4 py-2 text-xs sm:text-sm font-semibold text-[#071B15] hover:bg-[#F0DCA9] cursor-pointer whitespace-nowrap"
+                  className="flex-1 sm:flex-initial inline-flex min-h-[42px] items-center justify-center gap-2 rounded-lg bg-[#E3C98C] px-4 py-2 text-xs sm:text-sm font-semibold text-[#071B15] hover:bg-[#F0DCA9] cursor-pointer"
                 >
                   <Download className="h-4 w-4 shrink-0" />
-                  {t.ramadanDownloadPdf}
+                  <span>{t.ramadanDownloadPdf}</span>
                 </button>
               </div>
             </div>
@@ -377,19 +389,19 @@ export const PrayerPdfSection: React.FC<PrayerPdfSectionProps> = ({
                   type="button"
                   onClick={() => setRamadanPreviewOpen((v) => !v)}
                   aria-expanded={ramadanPreviewOpen}
-                  className="inline-flex min-h-[42px] items-center justify-center gap-2 rounded-lg border border-white/35 bg-white/10 px-4 py-2 text-xs sm:text-sm font-semibold text-white hover:bg-white/20 cursor-pointer whitespace-nowrap"
+                  className="flex-1 sm:flex-initial inline-flex min-h-[42px] items-center justify-center gap-2 rounded-lg border border-white/35 bg-white/10 px-4 py-2 text-xs sm:text-sm font-semibold text-white hover:bg-white/20 cursor-pointer"
                 >
                   <Eye className="h-4 w-4 shrink-0" />
-                  {ramadanPreviewOpen ? t.ramadanHidePreview : t.ramadanPreviewPdf}
+                  <span>{ramadanPreviewOpen ? t.ramadanHidePreview : t.ramadanPreviewPdf}</span>
                 </button>
                 <button
                   type="button"
                   onClick={() => setRamadanOpen((v) => !v)}
                   aria-expanded={ramadanOpen}
-                  className="inline-flex min-h-[42px] items-center justify-center gap-2 rounded-lg border border-[#E3C98C]/50 bg-[#0A241B] px-4 py-2 text-xs sm:text-sm font-semibold text-[#F5E4B8] hover:bg-[#103427] cursor-pointer whitespace-nowrap"
+                  className="flex-1 sm:flex-initial inline-flex min-h-[42px] items-center justify-center gap-2 rounded-lg border border-[#E3C98C]/50 bg-[#0A241B] px-4 py-2 text-xs sm:text-sm font-semibold text-[#F5E4B8] hover:bg-[#103427] cursor-pointer"
                 >
                   <Table2 className="h-4 w-4 shrink-0" />
-                  {ramadanOpen ? t.ramadanHideTable : t.ramadanShowTable}
+                  <span>{ramadanOpen ? t.ramadanHideTable : t.ramadanShowTable}</span>
                   {ramadanOpen ? <ChevronUp className="h-4 w-4 shrink-0" /> : <ChevronDown className="h-4 w-4 shrink-0" />}
                 </button>
               </div>
@@ -479,7 +491,7 @@ export const PrayerPdfSection: React.FC<PrayerPdfSectionProps> = ({
         {alertsPanel}
 
         {/* 12 Monthly PDF Cards */}
-        <div className="mt-8 sm:mt-10 grid grid-cols-2 gap-3 sm:gap-4 md:grid-cols-3 lg:grid-cols-4">
+        <div className="mt-8 sm:mt-10 grid grid-cols-1 min-[420px]:grid-cols-2 gap-3 sm:gap-4 md:grid-cols-3 lg:grid-cols-4">
           {monthlyPdfs.map((m) => {
             const hasPdf = m.pdf !== null;
             const monthLabel = monthNames[m.monthIndex];
@@ -487,35 +499,35 @@ export const PrayerPdfSection: React.FC<PrayerPdfSectionProps> = ({
             return (
               <div
                 key={m.monthIndex}
-                className={`card-modern p-3.5 sm:p-5 flex flex-col justify-between transition-colors ${
+                className={`card-modern p-4 sm:p-5 flex flex-col justify-between transition-colors ${
                   hasPdf ? 'hover:border-[var(--accent)]' : 'bg-[#F9FAF9]'
                 }`}
               >
                 <div>
                   <div className="flex items-center justify-between gap-2">
-                    <span className="font-mono-nums text-[11px] sm:text-xs text-[#67716B]">
+                    <span className="font-mono-nums text-xs text-[#67716B]">
                       {String(m.monthIndex + 1).padStart(2, '0')} / {m.year}
                     </span>
                     <FileText className={`h-4 w-4 shrink-0 ${hasPdf ? 'accent-text' : 'text-[#B4BEB8]'}`} />
                   </div>
-                  <h3 className="mt-1.5 sm:mt-2 font-display text-base sm:text-xl font-semibold text-[#101613] truncate">
+                  <h3 className="mt-1.5 sm:mt-2 font-display text-lg sm:text-xl font-semibold text-[#101613] leading-snug">
                     {monthLabel}
                   </h3>
                   {hasPdf ? (
-                    <p className="mt-1 truncate text-[11px] sm:text-xs text-[#525C56]">
-                      {m.pdf!.fileName} · {formatFileSize(m.pdf!.sizeBytes)}
+                    <p className="mt-1 text-xs text-[#525C56]">
+                      PDF · {formatFileSize(m.pdf!.sizeBytes)}
                     </p>
                   ) : (
-                    <p className="mt-1 text-[11px] sm:text-xs text-[#79837D] leading-snug">{t.pdfComingSoon}</p>
+                    <p className="mt-1 text-xs text-[#79837D] leading-snug">{t.pdfComingSoon}</p>
                   )}
                 </div>
 
-                <div className="mt-4 sm:mt-5 pt-2.5 sm:pt-3 border-t border-[#ECEFED] space-y-1.5 sm:space-y-2">
+                <div className="mt-4 sm:mt-5 pt-3 border-t border-[#ECEFED] space-y-2">
                   {hasTableData && (
                     <button
                       type="button"
                       onClick={() => setTableMonth(m)}
-                      className="w-full inline-flex min-h-[36px] items-center justify-center gap-1.5 rounded-lg bg-[#EDF4F0] text-[#0D5B42] hover:bg-[#DDECE4] px-2.5 py-1.5 text-xs font-semibold cursor-pointer"
+                      className="w-full inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-lg bg-[#EDF4F0] text-[#0D5B42] hover:bg-[#DDECE4] px-3 py-2 text-xs font-semibold cursor-pointer"
                     >
                       <Table2 className="h-3.5 w-3.5 shrink-0" />
                       <span>{t.tableViewBtn}</span>
@@ -523,26 +535,26 @@ export const PrayerPdfSection: React.FC<PrayerPdfSectionProps> = ({
                   )}
 
                   {hasPdf ? (
-                    <div className="flex items-center gap-1.5 sm:gap-2">
+                    <div className="flex items-center gap-2">
                       <button
                         type="button"
                         onClick={() => onPreviewPdf(m)}
-                        className="flex-1 inline-flex min-h-[38px] items-center justify-center gap-1.5 btn-outline-modern px-2 sm:px-3 py-2 text-xs font-medium cursor-pointer"
+                        className="flex-1 inline-flex min-h-[40px] items-center justify-center gap-1.5 btn-outline-modern px-3 py-2 text-xs font-medium cursor-pointer"
                       >
                         <Eye className="h-3.5 w-3.5 shrink-0" />
-                        <span className="truncate">{t.viewBtn}</span>
+                        <span>{t.viewBtn}</span>
                       </button>
                       <button
                         type="button"
                         onClick={() => m.pdf && handleDownloadAttachment(m.pdf)}
                         aria-label={`${monthLabel} ${t.downloadBtn}`}
-                        className="inline-flex min-h-[38px] min-w-[38px] items-center justify-center btn-accent px-2.5 sm:px-3 py-2 text-xs font-medium cursor-pointer shrink-0"
+                        className="inline-flex min-h-[40px] min-w-[40px] items-center justify-center btn-accent px-3 py-2 text-xs font-medium cursor-pointer shrink-0"
                       >
                         <Download className="h-3.5 w-3.5" />
                       </button>
                     </div>
                   ) : (
-                    <span className="block text-[11px] sm:text-xs text-[#8A948E]">{t.notUploadedYet}</span>
+                    <span className="block text-xs text-[#8A948E]">{t.notUploadedYet}</span>
                   )}
                 </div>
               </div>
@@ -573,7 +585,7 @@ export const PrayerPdfSection: React.FC<PrayerPdfSectionProps> = ({
                 <p className="text-[11px] uppercase tracking-[0.14em] text-[#E3C98C]">
                   {t.officialTimesBadge}
                 </p>
-                <h3 id="month-table-modal-title" className="font-display text-lg sm:text-2xl font-bold truncate">
+                <h3 id="month-table-modal-title" className="font-display text-lg sm:text-2xl font-bold leading-snug break-words">
                   {monthNames[tableMonth.monthIndex]} {tableMonth.year}
                 </h3>
               </div>
