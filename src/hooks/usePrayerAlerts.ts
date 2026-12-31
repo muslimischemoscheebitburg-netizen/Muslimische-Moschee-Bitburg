@@ -1,5 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { CalculationMethod, Coordinates, Madhab, PrayerTimes } from 'adhan';
+import {
+  berlinLocalTimeToDate,
+  getOfficialTimesForDate,
+} from '../data/prayerTimes2027';
 import { UI_TEXT } from '../i18n/translations';
 import { Lang } from '../types';
 import {
@@ -116,15 +120,20 @@ function markFired(key: string): void {
 
 function formatBerlinDateKey(date: Date): string {
   try {
-    return new Intl.DateTimeFormat('en-CA', {
+    const parts = new Intl.DateTimeFormat('en-GB', {
       timeZone: 'Europe/Berlin',
       year: 'numeric',
       month: '2-digit',
       day: '2-digit',
-    }).format(date);
+    }).formatToParts(date);
+    const y = parts.find((p) => p.type === 'year')?.value;
+    const m = parts.find((p) => p.type === 'month')?.value;
+    const d = parts.find((p) => p.type === 'day')?.value;
+    if (y && m && d) return `${y}-${m}-${d}`;
   } catch {
-    return date.toISOString().slice(0, 10);
+    // fallback below
   }
+  return date.toISOString().slice(0, 10);
 }
 
 function formatBerlinHHMM(date: Date): string {
@@ -140,16 +149,33 @@ function formatBerlinHHMM(date: Date): string {
   }
 }
 
-function computeBitburgPrayerTimes(date: Date): Record<PrayerKey, Date> {
+function computeBitburgPrayerTimes(date: Date): { times: Record<PrayerKey, Date>; isOfficial: boolean } {
+  const dateKey = formatBerlinDateKey(date);
+  const official = getOfficialTimesForDate(dateKey);
+  if (official) {
+    return {
+      isOfficial: true,
+      times: {
+        fajr: berlinLocalTimeToDate(dateKey, official[0]),
+        dhuhr: berlinLocalTimeToDate(dateKey, official[2]),
+        asr: berlinLocalTimeToDate(dateKey, official[3]),
+        maghrib: berlinLocalTimeToDate(dateKey, official[4]),
+        isha: berlinLocalTimeToDate(dateKey, official[5]),
+      },
+    };
+  }
   const params = CalculationMethod.MuslimWorldLeague();
   params.madhab = Madhab.Shafi;
   const pt = new PrayerTimes(BITBURG_COORDS, date, params);
   return {
-    fajr: pt.fajr,
-    dhuhr: pt.dhuhr,
-    asr: pt.asr,
-    maghrib: pt.maghrib,
-    isha: pt.isha,
+    isOfficial: false,
+    times: {
+      fajr: pt.fajr,
+      dhuhr: pt.dhuhr,
+      asr: pt.asr,
+      maghrib: pt.maghrib,
+      isha: pt.isha,
+    },
   };
 }
 
@@ -320,11 +346,14 @@ export function usePrayerAlerts(lang: Lang, onNotify: (msg: string) => void) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [settings, lang, permission]);
 
-  const todayTimes = useMemo(() => {
+  const todayResult = useMemo(() => {
     return computeBitburgPrayerTimes(new Date(nowTick));
     // Recompute daily based on calendar date
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [formatBerlinDateKey(new Date(nowTick))]);
+
+  const todayTimes = todayResult.times;
+  const isOfficialTimes = todayResult.isOfficial;
 
   const prayerList = useMemo(() => {
     return PRAYER_KEYS.map((key) => ({
@@ -342,7 +371,7 @@ export function usePrayerAlerts(lang: Lang, onNotify: (msg: string) => void) {
       return { ...upcoming, minsLeft, isTomorrow: false };
     }
     const tomorrow = new Date(nowTick + 24 * 60 * 60 * 1000);
-    const tomorrowFajr = computeBitburgPrayerTimes(tomorrow).fajr;
+    const tomorrowFajr = computeBitburgPrayerTimes(tomorrow).times.fajr;
     const minsLeft = Math.max(1, Math.ceil((tomorrowFajr.getTime() - nowTick) / 60000));
     return {
       key: 'fajr' as PrayerKey,
@@ -552,7 +581,7 @@ export function usePrayerAlerts(lang: Lang, onNotify: (msg: string) => void) {
     const check = () => {
       const now = Date.now();
       const dateKey = formatBerlinDateKey(new Date(now));
-      const times = computeBitburgPrayerTimes(new Date(now));
+      const { times } = computeBitburgPrayerTimes(new Date(now));
       const fired = loadFiredMap();
 
       for (const key of PRAYER_KEYS) {
@@ -613,6 +642,7 @@ export function usePrayerAlerts(lang: Lang, onNotify: (msg: string) => void) {
     notificationsSupported,
     pushSupported,
     pushActive,
+    isOfficialTimes,
     prayerList,
     nextPrayer,
     isPlaying,

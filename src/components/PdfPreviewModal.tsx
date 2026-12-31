@@ -4,6 +4,7 @@ import { UI_TEXT } from '../i18n/translations';
 import { Lang, PdfAttachment } from '../types';
 import { isSafeHttpOrRelativeUrl } from '../utils/api';
 import { formatFileSize, getBinaryFile } from '../utils/storage';
+import { PdfCanvasViewer } from './PdfCanvasViewer';
 
 interface PdfPreviewModalProps {
   lang: Lang;
@@ -57,7 +58,7 @@ export const PdfPreviewModal: React.FC<PdfPreviewModalProps> = ({ lang, pdf, tit
       role="dialog"
       aria-modal="true"
       aria-label={title}
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 p-2 sm:p-6"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-2 sm:p-5"
       onClick={onClose}
     >
       <div
@@ -65,19 +66,19 @@ export const PdfPreviewModal: React.FC<PdfPreviewModalProps> = ({ lang, pdf, tit
         style={{ borderRadius: 'var(--radius-card)' }}
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="flex items-center justify-between gap-4 border-b border-[#E1E6E3] px-5 py-4">
+        <div className="flex items-center justify-between gap-3 border-b border-[#E1E6E3] px-4 sm:px-5 py-3.5 shrink-0">
           <div className="min-w-0 flex items-center gap-3">
             <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg accent-bg-soft accent-text">
               <FileText className="h-5 w-5" />
             </div>
             <div className="min-w-0">
-              <h3 className="truncate font-display text-lg font-semibold text-[#101613]">{title}</h3>
+              <h3 className="truncate font-display text-base sm:text-lg font-semibold text-[#101613]">{title}</h3>
               <p className="truncate text-xs text-[#5E6862]">
                 {pdf.fileName} · {formatFileSize(pdf.sizeBytes)}
               </p>
             </div>
           </div>
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
             {objectUrl && (
               <>
                 <a
@@ -90,12 +91,12 @@ export const PdfPreviewModal: React.FC<PdfPreviewModalProps> = ({ lang, pdf, tit
                   {t.pdfOpenNew}
                 </a>
                 <a
-                  href={objectUrl}
+                  href={objectUrl.split('#')[0]}
                   download={pdf.fileName}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium btn-accent"
+                  className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium btn-accent"
                 >
                   <Download className="h-3.5 w-3.5" />
-                  {t.downloadBtn}
+                  <span className="hidden sm:inline">{t.downloadBtn}</span>
                 </a>
               </>
             )}
@@ -109,7 +110,7 @@ export const PdfPreviewModal: React.FC<PdfPreviewModalProps> = ({ lang, pdf, tit
             </button>
           </div>
         </div>
-        <div className="flex-1 bg-[#E9ECEA] overflow-hidden">
+        <div className="flex-1 bg-[#E9ECEA] overflow-hidden flex flex-col">
           {loading ? (
             <div className="flex h-full items-center justify-center text-sm text-[#5E6862]">
               {t.pdfLoading}
@@ -119,7 +120,13 @@ export const PdfPreviewModal: React.FC<PdfPreviewModalProps> = ({ lang, pdf, tit
               {t.pdfMissing}
             </div>
           ) : (
-            <iframe src={objectUrl} title={title} className="h-full w-full border-0 bg-white" />
+            <PdfCanvasViewer
+              lang={lang}
+              url={objectUrl}
+              title={title}
+              className="flex-1 min-h-0"
+              maxWidth={1100}
+            />
           )}
         </div>
       </div>

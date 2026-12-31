@@ -1027,13 +1027,39 @@ export async function onRequest(context: PagesContext): Promise<Response> {
       delete cleanSite.rsvps;
 
       const updatedAt = new Date().toISOString();
+      const serialized = JSON.stringify(cleanSite);
       await db
         .prepare(
           'INSERT INTO site_state (id, json, updated_at) VALUES (?, ?, ?) ' +
             'ON CONFLICT(id) DO UPDATE SET json = excluded.json, updated_at = excluded.updated_at'
         )
-        .bind('main', JSON.stringify(cleanSite), updatedAt)
+        .bind('main', serialized, updatedAt)
         .run();
+
+      // Automatic cleanup: remove any unreferenced old R2 files older than 10 minutes
+      try {
+        const referencedIds = new Set<string>();
+        const idMatches = serialized.matchAll(/\/api\/files\/([a-zA-Z0-9_-]{4,96})/g);
+        for (const match of idMatches) {
+          if (match[1]) referencedIds.add(match[1]);
+        }
+        const cutoffIso = new Date(Date.now() - 10 * 60 * 1000).toISOString();
+        const oldFiles = await db
+          .prepare('SELECT id, r2_key FROM files_meta WHERE created_at < ?')
+          .bind(cutoffIso)
+          .all<{ id: string; r2_key: string }>();
+        const toDelete = (oldFiles.results ?? []).filter((f) => !referencedIds.has(f.id));
+        if (toDelete.length > 0) {
+          if (env.FILES) {
+            await env.FILES.delete(toDelete.map((f) => f.r2_key));
+          }
+          for (const f of toDelete) {
+            await db.prepare('DELETE FROM files_meta WHERE id = ?').bind(f.id).run();
+          }
+        }
+      } catch (cleanupErr) {
+        console.error('R2 orphan cleanup skipped:', cleanupErr instanceof Error ? cleanupErr.message : 'unknown');
+      }
 
       return json({ ok: true, updatedAt });
     }

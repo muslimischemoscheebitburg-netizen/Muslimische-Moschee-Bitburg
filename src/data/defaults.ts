@@ -1,4 +1,8 @@
 import {
+  OFFICIAL_ANNUAL_PDF_URL,
+  OFFICIAL_TIMETABLE_YEAR,
+} from './prayerTimes2027';
+import {
   DesignAccentPreset,
   DocCategoryId,
   EventCategoryId,
@@ -318,13 +322,33 @@ export const QURAN_VERSES: QuranVerse[] = [
   },
 ];
 
-function createEmptyMonthlyPdfs(year: number): MonthlyPrayerPdf[] {
+const DE_MONTH_SHORT = [
+  'Januar', 'Februar', 'Maerz', 'April', 'Mai', 'Juni',
+  'Juli', 'August', 'September', 'Oktober', 'November', 'Dezember',
+];
+
+function createOfficialMonthlyPdfs(year: number): MonthlyPrayerPdf[] {
   return Array.from({ length: 12 }, (_, idx) => ({
     monthIndex: idx,
     year,
-    pdf: null,
+    pdf: {
+      id: `official-2027-${String(idx + 1).padStart(2, '0')}`,
+      fileName: `Gebetszeiten_2027_Bitburg_${String(idx + 1).padStart(2, '0')}_${DE_MONTH_SHORT[idx]}.pdf`,
+      sizeBytes: 1030584,
+      uploadedAt: '2026-12-31',
+      url: `${OFFICIAL_ANNUAL_PDF_URL}#page=${idx + 1}`,
+    },
     note: '',
   }));
+}
+
+export function upgradeLegacyMonthlyPdfs(
+  saved: MonthlyPrayerPdf[] | undefined,
+  fallback: MonthlyPrayerPdf[]
+): MonthlyPrayerPdf[] {
+  if (!Array.isArray(saved) || saved.length !== 12) return fallback;
+  const anyUploaded = saved.some((m) => m.pdf !== null);
+  return anyUploaded ? saved : fallback;
 }
 
 function formatIsoOffset(daysFromToday: number): string {
@@ -343,7 +367,7 @@ export function pickI18n(
 }
 
 export function createInitialSiteData(): MosqueSiteData {
-  const nextYear = new Date().getFullYear() + 1;
+  const planYear = OFFICIAL_TIMETABLE_YEAR;
   return {
     overrides: {
       email: 'muslimische.moschee.bitburg@gmail.com',
@@ -372,9 +396,9 @@ export function createInitialSiteData(): MosqueSiteData {
       mode: 'auto',
       winterTime: '13:00',
       summerTime: '14:00',
-      sheetsYear: nextYear,
+      sheetsYear: planYear,
     },
-    monthlyPdfs: createEmptyMonthlyPdfs(nextYear),
+    monthlyPdfs: createOfficialMonthlyPdfs(planYear),
     documents: [
       {
         id: 'doc-hausordnung',

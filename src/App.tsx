@@ -21,7 +21,13 @@ import { PrayerPdfSection } from './components/PrayerPdfSection';
 import { QuranVersesBand } from './components/QuranVersesBand';
 import { ResilientImage } from './components/ResilientImage';
 import { SearchOverlay } from './components/SearchAndAdminAuth';
-import { ACCENT_PRESETS, createInitialSiteData, upgradeLegacyMedia } from './data/defaults';
+import { TodayPrayerBoard } from './components/TodayPrayerBoard';
+import {
+  ACCENT_PRESETS,
+  createInitialSiteData,
+  upgradeLegacyMedia,
+  upgradeLegacyMonthlyPdfs,
+} from './data/defaults';
 import { usePrayerAlerts } from './hooks/usePrayerAlerts';
 import { MONTH_NAMES, UI_TEXT } from './i18n/translations';
 import {
@@ -133,6 +139,7 @@ export function App() {
                 ...fallback,
                 ...pub.site,
                 media: upgradeLegacyMedia(pub.site.media, fallback.media),
+                monthlyPdfs: upgradeLegacyMonthlyPdfs(pub.site.monthlyPdfs, fallback.monthlyPdfs),
                 inquiries: [],
                 rsvps: [],
               }
@@ -165,6 +172,7 @@ export function App() {
                 ...fallback,
                 ...adminData.site,
                 media: upgradeLegacyMedia(adminData.site.media, fallback.media),
+                monthlyPdfs: upgradeLegacyMonthlyPdfs(adminData.site.monthlyPdfs, fallback.monthlyPdfs),
               }
             : prev),
           inquiries: adminData.inquiries,
@@ -361,6 +369,7 @@ export function App() {
                 ...fallback,
                 ...adminData.site,
                 media: upgradeLegacyMedia(adminData.site.media, fallback.media),
+                monthlyPdfs: upgradeLegacyMonthlyPdfs(adminData.site.monthlyPdfs, fallback.monthlyPdfs),
               }
             : siteData),
           inquiries: adminData.inquiries,
@@ -621,6 +630,9 @@ export function App() {
           </div>
         </section>
 
+        {/* LIVE MOSQUE PRAYER TIMES BOARD (Today's Times + Countdown) */}
+        <TodayPrayerBoard lang={lang} khutba={siteData.khutba} />
+
         {/* AUTHENTIC QURAN VERSES BAND (Mercy, Kindness, Respect) */}
         {siteData.design.showVersesSection && <QuranVersesBand lang={lang} />}
 
@@ -636,6 +648,7 @@ export function App() {
               permission={prayerAlerts.permission}
               notificationsSupported={prayerAlerts.notificationsSupported}
               pushActive={prayerAlerts.pushActive}
+              isOfficialTimes={prayerAlerts.isOfficialTimes}
               prayerList={prayerAlerts.prayerList}
               nextPrayer={prayerAlerts.nextPrayer}
               isPlaying={prayerAlerts.isPlaying}
@@ -653,6 +666,7 @@ export function App() {
             />
           }
           onPreviewPdf={handlePreviewMonthPdf}
+          onPreviewAttachment={(pdf, title) => setPdfPreview({ pdf, title })}
           onNotify={notify}
         />
 

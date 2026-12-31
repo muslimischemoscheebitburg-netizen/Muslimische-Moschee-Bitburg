@@ -1,4 +1,4 @@
-import { upgradeLegacyMedia } from '../data/defaults';
+import { upgradeLegacyMedia, upgradeLegacyMonthlyPdfs } from '../data/defaults';
 import { AdminAuthHashes, KhutbaConfig, Lang, MosqueSiteData } from '../types';
 
 const DB_NAME = 'bitburger_moschee_db_v3';
@@ -109,10 +109,7 @@ export function loadSiteData(fallback: MosqueSiteData): MosqueSiteData {
       design: { ...fallback.design, ...(parsed.design ?? {}) },
       media: mergedMedia,
       khutba: { ...fallback.khutba, ...(parsed.khutba ?? {}) },
-      monthlyPdfs:
-        Array.isArray(parsed.monthlyPdfs) && parsed.monthlyPdfs.length === 12
-          ? parsed.monthlyPdfs
-          : fallback.monthlyPdfs,
+      monthlyPdfs: upgradeLegacyMonthlyPdfs(parsed.monthlyPdfs, fallback.monthlyPdfs),
       documents: Array.isArray(parsed.documents) ? parsed.documents : fallback.documents,
       events: Array.isArray(parsed.events) ? parsed.events : fallback.events,
       rsvps: Array.isArray(parsed.rsvps) ? parsed.rsvps : [],

@@ -369,7 +369,7 @@ export async function apiAdminReset(): Promise<void> {
 
 export function isSafeHttpOrRelativeUrl(url?: string): boolean {
   if (!url) return false;
-  if (url.startsWith('/api/files/')) return true;
+  if (url.startsWith('/api/files/') || url.startsWith('/pdfs/')) return true;
   try {
     const parsed = new URL(url);
     return parsed.protocol === 'https:' || parsed.protocol === 'http:';

@@ -10,6 +10,7 @@ interface PrayerAlertsPanelProps {
   permission: NotificationPermission;
   notificationsSupported: boolean;
   pushActive?: boolean;
+  isOfficialTimes?: boolean;
   prayerList: Array<{ key: PrayerKey; label: string; timeText: string }>;
   nextPrayer: { key: PrayerKey; label: string; timeText: string; minsLeft: number; isTomorrow: boolean };
   isPlaying: boolean;
@@ -32,6 +33,7 @@ export const PrayerAlertsPanel: React.FC<PrayerAlertsPanelProps> = ({
   permission,
   notificationsSupported,
   pushActive,
+  isOfficialTimes,
   prayerList,
   nextPrayer,
   isPlaying,
@@ -62,15 +64,20 @@ export const PrayerAlertsPanel: React.FC<PrayerAlertsPanelProps> = ({
     >
       <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
         <div className="min-w-0">
-          <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-[0.14em] accent-text">
+          <div className="flex flex-wrap items-center gap-2 text-xs font-semibold uppercase tracking-[0.14em] accent-text">
             {settings.enabled ? <Bell className="h-4 w-4 shrink-0" /> : <BellOff className="h-4 w-4 shrink-0" />}
             <span>{t.alertKicker}</span>
+            {isOfficialTimes && (
+              <span className="text-[11px] font-medium normal-case tracking-normal text-[#0D5B42] border-s border-[#CFD7D3] ps-2">
+                {t.officialTimesBadge}
+              </span>
+            )}
           </div>
           <h3 className="mt-1.5 font-display text-xl sm:text-2xl font-bold text-[#101613]">
             {t.alertTitle}
           </h3>
           <p className="mt-1 text-xs sm:text-sm text-[#525C56] max-w-2xl">
-            {t.alertSubtitle}
+            {isOfficialTimes ? t.alertOfficialSubtitle : t.alertSubtitle}
           </p>
         </div>
 

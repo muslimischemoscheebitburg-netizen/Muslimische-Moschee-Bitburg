@@ -1,6 +1,10 @@
 // Zero-dependency Web Push (RFC 8291 aes128gcm + RFC 8292 VAPID ES256)
 // and scheduled prayer notification dispatcher for Cloudflare Workers + D1.
 import { CalculationMethod, Coordinates, Madhab, PrayerTimes } from 'adhan';
+import {
+  berlinLocalTimeToDate,
+  getOfficialTimesForDate,
+} from '../../src/data/prayerTimes2027';
 
 export interface PushD1PreparedStatement {
   bind(...values: unknown[]): PushD1PreparedStatement;
@@ -399,15 +403,20 @@ export function isValidPushEndpoint(endpoint: string): boolean {
 
 export function formatBerlinDateKey(date: Date): string {
   try {
-    return new Intl.DateTimeFormat('en-CA', {
+    const parts = new Intl.DateTimeFormat('en-GB', {
       timeZone: 'Europe/Berlin',
       year: 'numeric',
       month: '2-digit',
       day: '2-digit',
-    }).format(date);
+    }).formatToParts(date);
+    const y = parts.find((p) => p.type === 'year')?.value;
+    const m = parts.find((p) => p.type === 'month')?.value;
+    const d = parts.find((p) => p.type === 'day')?.value;
+    if (y && m && d) return `${y}-${m}-${d}`;
   } catch {
-    return date.toISOString().slice(0, 10);
+    // fallback below
   }
+  return date.toISOString().slice(0, 10);
 }
 
 function getBerlinCalendarDate(date: Date): Date {
@@ -419,6 +428,18 @@ function getBerlinCalendarDate(date: Date): Date {
 }
 
 export function computeBitburgPrayerTimes(date: Date): Record<PrayerKey, Date> {
+  const dateKey = formatBerlinDateKey(date);
+  const official = getOfficialTimesForDate(dateKey);
+  if (official) {
+    // Official format: [fajr, shuruk, dhuhr, asr, maghrib, isha]
+    return {
+      fajr: berlinLocalTimeToDate(dateKey, official[0]),
+      dhuhr: berlinLocalTimeToDate(dateKey, official[2]),
+      asr: berlinLocalTimeToDate(dateKey, official[3]),
+      maghrib: berlinLocalTimeToDate(dateKey, official[4]),
+      isha: berlinLocalTimeToDate(dateKey, official[5]),
+    };
+  }
   const params = CalculationMethod.MuslimWorldLeague();
   params.madhab = Madhab.Shafi;
   const pt = new PrayerTimes(BITBURG_COORDS, getBerlinCalendarDate(date), params);

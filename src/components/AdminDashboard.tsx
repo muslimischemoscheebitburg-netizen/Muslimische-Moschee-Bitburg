@@ -167,16 +167,31 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     onUpdateData({ ...data, overrides: { ...data.overrides, [key]: val } });
   };
 
+  const isR2Url = (url?: string) => Boolean(url && url.startsWith('/api/files/'));
+  const extractR2Id = (url?: string) => {
+    if (!url || !url.startsWith('/api/files/')) return null;
+    const id = url.slice('/api/files/'.length).split(/[?#]/)[0];
+    return id || null;
+  };
+
+  const cleanupAttachment = async (pdf: PdfAttachment | null | undefined) => {
+    if (!pdf) return;
+    if (cloudOnline && hasR2 && isR2Url(pdf.url)) {
+      await apiDeleteFile(pdf.id).catch(() => undefined);
+    } else if (!pdf.url) {
+      await deleteBinaryFile(pdf.id);
+    }
+  };
+
   const handleMonthPdfUpload = async (month: MonthlyPrayerPdf, file: File) => {
     if (file.type !== 'application/pdf' && !file.name.toLowerCase().endsWith('.pdf')) return;
     try {
+      const previous = month.pdf;
       let attachment: PdfAttachment;
       if (cloudOnline && hasR2) {
-        if (month.pdf) await apiDeleteFile(month.pdf.id);
         attachment = await apiUploadFile(file);
       } else {
         const id = `month-pdf-${month.year}-${month.monthIndex}-${Date.now()}`;
-        if (month.pdf) await deleteBinaryFile(month.pdf.id);
         await saveBinaryFile(id, file);
         attachment = {
           id,
@@ -184,6 +199,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           sizeBytes: file.size,
           uploadedAt: new Date().toISOString().slice(0, 10),
         };
+      }
+      // Automatically delete previous file only after the new one succeeds
+      if (previous && previous.id !== attachment.id) {
+        await cleanupAttachment(previous);
       }
       onUpdateData({
         ...data,
@@ -198,10 +217,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   };
 
   const handleMonthPdfRemove = async (month: MonthlyPrayerPdf) => {
-    if (month.pdf) {
-      if (cloudOnline && hasR2 && month.pdf.url) await apiDeleteFile(month.pdf.id);
-      else await deleteBinaryFile(month.pdf.id);
-    }
+    await cleanupAttachment(month.pdf);
     onUpdateData({
       ...data,
       monthlyPdfs: data.monthlyPdfs.map((m) =>
@@ -237,18 +253,25 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const handleDocPdfFile = async (file: File) => {
     if (file.type !== 'application/pdf' && !file.name.toLowerCase().endsWith('.pdf')) return;
     try {
+      const previous = docPdf;
+      const savedOriginalId = editingDoc?.pdf?.id;
+      let nextPdf: PdfAttachment;
       if (cloudOnline && hasR2) {
-        const uploaded = await apiUploadFile(file);
-        setDocPdf(uploaded);
+        nextPdf = await apiUploadFile(file);
       } else {
         const id = `doc-pdf-${Date.now()}`;
         await saveBinaryFile(id, file);
-        setDocPdf({
+        nextPdf = {
           id,
           fileName: file.name,
           sizeBytes: file.size,
           uploadedAt: new Date().toISOString().slice(0, 10),
-        });
+        };
+      }
+      setDocPdf(nextPdf);
+      // Clean up temporary replaced PDF immediately (saved original is cleaned on Save)
+      if (previous && previous.id !== nextPdf.id && previous.id !== savedOriginalId) {
+        await cleanupAttachment(previous);
       }
     } catch {
       onNotify(t.cfUploadErr);
@@ -260,6 +283,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     if (!docTitle.trim()) return;
     const today = new Date().toISOString().slice(0, 10);
     if (editingDoc) {
+      const oldPdf = editingDoc.pdf;
+      if (oldPdf && oldPdf.id !== docPdf?.id) {
+        void cleanupAttachment(oldPdf);
+      }
       onUpdateData({
         ...data,
         documents: data.documents.map((d) =>
@@ -301,10 +328,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   };
 
   const handleDeleteDoc = async (doc: MosqueDocument) => {
-    if (doc.pdf) {
-      if (cloudOnline && hasR2 && doc.pdf.url) await apiDeleteFile(doc.pdf.id);
-      else await deleteBinaryFile(doc.pdf.id);
-    }
+    await cleanupAttachment(doc.pdf);
     onUpdateData({ ...data, documents: data.documents.filter((d) => d.id !== doc.id) });
   };
 
@@ -336,8 +360,12 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     }
     if (cloudOnline && hasR2) {
       try {
+        const previousId = extractR2Id(data.media[slot]);
         const uploaded = await apiUploadFile(file);
         if (uploaded.url) {
+          if (previousId && previousId !== uploaded.id) {
+            void apiDeleteFile(previousId).catch(() => undefined);
+          }
           onUpdateData({ ...data, media: { ...data.media, [slot]: uploaded.url } });
         }
       } catch {
