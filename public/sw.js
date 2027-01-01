@@ -178,19 +178,19 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // 2. PDFs & Manifest: Network-First so updates appear immediately online, yet stay offline-readable
+  // 2. PDFs & Manifest: Network-First so updates appear immediately online, yet stay offline-readable & downloadable
   if (url.pathname === '/manifest.json' || /\.pdf$/i.test(url.pathname)) {
     event.respondWith(
       fetch(request)
         .then((response) => {
           if (response.ok && response.type === 'basic') {
             const copy = response.clone();
-            caches.open(RUNTIME_CACHE).then((cache) => cache.put(request, copy));
+            caches.open(RUNTIME_CACHE).then((cache) => cache.put(url.pathname, copy));
           }
           return response;
         })
         .catch(async () => {
-          const cached = await caches.match(request);
+          const cached = await caches.match(url.pathname, { ignoreSearch: true });
           return cached || Response.error();
         })
     );
@@ -214,10 +214,10 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // 4. Static media (icons, images, fonts, Adhan MP3): Stale-While-Revalidate
+  // 4. Static media (icons, images, fonts, Adhan & voice MP3): Stale-While-Revalidate
   if (/\.(png|jpe?g|webp|svg|ico|woff2?|css|js|mp3)$/i.test(url.pathname)) {
     event.respondWith(
-      caches.match(request).then((cached) => {
+      caches.match(request, { ignoreSearch: true }).then((cached) => {
         const networkFetch = fetch(request)
           .then((response) => {
             if (response.ok && response.type === 'basic') {

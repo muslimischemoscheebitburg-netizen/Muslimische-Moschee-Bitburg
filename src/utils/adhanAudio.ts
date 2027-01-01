@@ -1,4 +1,5 @@
 import { deleteBinaryFile, getBinaryFile, saveBinaryFile } from './storage';
+import { playNativeRawAudio, stopNativeRawAudio } from './nativeAdhan';
 
 export const CUSTOM_ADHAN_KEY = 'bitburger_moschee_custom_adhan_mp3';
 
@@ -74,6 +75,15 @@ let playingListeners = new Set<(playing: boolean) => void>();
 let voiceListeners = new Set<(voiceId: AdhanVoiceId | null) => void>();
 let currentlyPlaying = false;
 let currentlyPlayingVoiceId: AdhanVoiceId | null = null;
+let nativeEndedBound = false;
+
+function ensureNativeEndedListener(): void {
+  if (nativeEndedBound || typeof window === 'undefined') return;
+  nativeEndedBound = true;
+  window.addEventListener('bm-native-audio-ended', () => {
+    setPlaying(false, null);
+  });
+}
 
 function setPlaying(value: boolean, voiceId: AdhanVoiceId | null = null) {
   const nextVoice = value ? voiceId : null;
@@ -133,6 +143,7 @@ export function stopAdhanAudio(): void {
     }
     activeAudioCtx = null;
   }
+  stopNativeRawAudio();
   setPlaying(false);
 }
 
@@ -230,6 +241,13 @@ export async function playPreReminderVoice(
 ): Promise<boolean> {
   stopAdhanAudio();
   const name = getPreReminderRawName(lang, prayerKey, leadMinutes);
+
+  ensureNativeEndedListener();
+  if (playNativeRawAudio(name)) {
+    setPlaying(true, null);
+    return true;
+  }
+
   try {
     const audio = new Audio(`/audio/pre/${name}.mp3?v=male`);
     audio.preload = 'auto';
@@ -284,12 +302,19 @@ export async function playAdhanAudio(
     }
   }
 
-  // 2. Built-in real human-voiced Adhan MP3 (served locally from /audio/)
+  // 2. Built-in real human-voiced Adhan MP3 (native res/raw inside Android APK for 100% offline playback)
+  const isFajrDefault = prayerKey === 'fajr' && chosenVoice.id === 'saad';
+  const rawName = isFajrDefault
+    ? 'adhan_fajr'
+    : chosenVoice.androidSound.replace(/\.mp3$/i, '');
+  ensureNativeEndedListener();
+  if (playNativeRawAudio(rawName)) {
+    setPlaying(true, chosenVoice.id);
+    return true;
+  }
+
   try {
-    const src =
-      prayerKey === 'fajr' && chosenVoice.id === 'saad'
-        ? DEFAULT_FAJR_ADHAN_URL
-        : chosenVoice.url;
+    const src = isFajrDefault ? DEFAULT_FAJR_ADHAN_URL : chosenVoice.url;
     const audio = new Audio(src);
     audio.preload = 'auto';
     activeAudioEl = audio;

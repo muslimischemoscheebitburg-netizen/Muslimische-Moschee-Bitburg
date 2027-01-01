@@ -41,7 +41,16 @@ interface CapacitorLocalNotificationsPlugin {
   schedule: (options: { notifications: CapacitorLocalNotification[] }) => Promise<void>;
 }
 
+interface BitburgerNativeBridge {
+  saveBase64ToDownloads?: (base64Data: string, mimeType: string, fileName: string) => boolean;
+  saveBundledAssetToDownloads?: (assetPath: string, fileName: string) => boolean;
+  playRawAudio?: (rawName: string) => boolean;
+  stopRawAudio?: () => void;
+  isOffline?: () => boolean;
+}
+
 interface CapacitorWindow extends Window {
+  BitburgerNative?: BitburgerNativeBridge;
   Capacitor?: {
     isNativePlatform?: () => boolean;
     getPlatform?: () => string;
@@ -55,6 +64,11 @@ const BITBURG_COORDS = new Coordinates(49.9675, 6.526);
 const PRAYER_KEYS: PrayerKey[] = ['fajr', 'dhuhr', 'asr', 'maghrib', 'isha'];
 const DAYS_AHEAD = 10;
 
+function getNativeBridge(): BitburgerNativeBridge | null {
+  if (typeof window === 'undefined') return null;
+  return (window as CapacitorWindow).BitburgerNative ?? null;
+}
+
 function getPlugin(): CapacitorLocalNotificationsPlugin | null {
   if (typeof window === 'undefined') return null;
   const cap = (window as CapacitorWindow).Capacitor;
@@ -64,7 +78,68 @@ function getPlugin(): CapacitorLocalNotificationsPlugin | null {
 }
 
 export function isNativeAndroidApp(): boolean {
-  return getPlugin() !== null;
+  return getPlugin() !== null || getNativeBridge() !== null;
+}
+
+export function hasNativeDownloadBridge(): boolean {
+  const b = getNativeBridge();
+  return Boolean(b?.saveBase64ToDownloads || b?.saveBundledAssetToDownloads);
+}
+
+export function isNativeAndroidOffline(): boolean {
+  try {
+    const b = getNativeBridge();
+    if (b?.isOffline) return Boolean(b.isOffline());
+  } catch {
+    // ignore
+  }
+  return typeof navigator !== 'undefined' ? !navigator.onLine : false;
+}
+
+export function saveBase64ToAndroidDownloads(
+  base64Data: string,
+  mimeType: string,
+  fileName: string
+): boolean {
+  try {
+    const b = getNativeBridge();
+    if (!b?.saveBase64ToDownloads) return false;
+    return Boolean(b.saveBase64ToDownloads(base64Data, mimeType, fileName));
+  } catch {
+    return false;
+  }
+}
+
+export function saveBundledAssetToAndroidDownloads(
+  assetPath: string,
+  fileName: string
+): boolean {
+  try {
+    const b = getNativeBridge();
+    if (!b?.saveBundledAssetToDownloads) return false;
+    return Boolean(b.saveBundledAssetToDownloads(assetPath, fileName));
+  } catch {
+    return false;
+  }
+}
+
+export function playNativeRawAudio(rawName: string): boolean {
+  try {
+    const b = getNativeBridge();
+    if (!b?.playRawAudio) return false;
+    return Boolean(b.playRawAudio(rawName));
+  } catch {
+    return false;
+  }
+}
+
+export function stopNativeRawAudio(): void {
+  try {
+    const b = getNativeBridge();
+    b?.stopRawAudio?.();
+  } catch {
+    // ignore
+  }
 }
 
 export async function requestNativeNotificationPermission(): Promise<boolean> {

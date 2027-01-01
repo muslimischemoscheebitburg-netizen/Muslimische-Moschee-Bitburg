@@ -50,9 +50,7 @@ export const DocumentsAndSchoolSection: React.FC<DocumentsAndSchoolSectionProps>
 
   const handleDownloadPdf = async (pdf: PdfAttachment) => {
     const ok = await downloadPdfAttachment(pdf);
-    if (!ok) {
-      onNotify(t.toastPdfMissing);
-    }
+    onNotify(ok ? t.toastPdfDownloaded : t.toastPdfMissing);
   };
 
   return (

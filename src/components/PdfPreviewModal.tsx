@@ -2,7 +2,8 @@ import React, { useEffect, useState } from 'react';
 import { Download, ExternalLink, FileText, X } from 'lucide-react';
 import { UI_TEXT } from '../i18n/translations';
 import { Lang, PdfAttachment } from '../types';
-import { isSafeHttpOrRelativeUrl } from '../utils/api';
+import { downloadPdfAttachment, isSafeHttpOrRelativeUrl } from '../utils/api';
+import { isNativeAndroidApp } from '../utils/nativeAdhan';
 import { formatFileSize, getBinaryFile } from '../utils/storage';
 import { PdfCanvasViewer } from './PdfCanvasViewer';
 
@@ -18,6 +19,8 @@ export const PdfPreviewModal: React.FC<PdfPreviewModalProps> = ({ lang, pdf, tit
   const [objectUrl, setObjectUrl] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [missing, setMissing] = useState(false);
+  const [downloading, setDownloading] = useState(false);
+  const nativeAndroid = isNativeAndroidApp();
 
   useEffect(() => {
     if (!pdf) {
@@ -81,23 +84,34 @@ export const PdfPreviewModal: React.FC<PdfPreviewModalProps> = ({ lang, pdf, tit
           <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
             {objectUrl && (
               <>
-                <a
-                  href={objectUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="hidden sm:inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium btn-outline-modern"
-                >
-                  <ExternalLink className="h-3.5 w-3.5" />
-                  {t.pdfOpenNew}
-                </a>
-                <a
-                  href={objectUrl.split('#')[0]}
-                  download={pdf.fileName}
-                  className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium btn-accent"
+                {!nativeAndroid && (
+                  <a
+                    href={objectUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="hidden sm:inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium btn-outline-modern"
+                  >
+                    <ExternalLink className="h-3.5 w-3.5" />
+                    {t.pdfOpenNew}
+                  </a>
+                )}
+                <button
+                  type="button"
+                  disabled={downloading}
+                  onClick={async () => {
+                    if (!pdf || downloading) return;
+                    setDownloading(true);
+                    try {
+                      await downloadPdfAttachment(pdf);
+                    } finally {
+                      setDownloading(false);
+                    }
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium btn-accent cursor-pointer disabled:opacity-60"
                 >
                   <Download className="h-3.5 w-3.5" />
                   <span className="hidden sm:inline">{t.downloadBtn}</span>
-                </a>
+                </button>
               </>
             )}
             <button

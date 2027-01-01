@@ -1,5 +1,11 @@
 import { ContactInquiry, EventRsvp, MosqueSiteData, PdfAttachment } from '../types';
 import { getBinaryFile } from './storage';
+import {
+  hasNativeDownloadBridge,
+  isNativeAndroidOffline,
+  saveBase64ToAndroidDownloads,
+  saveBundledAssetToAndroidDownloads,
+} from './nativeAdhan';
 
 export type AuthMode = 'env' | 'db' | 'setup';
 
@@ -415,15 +421,110 @@ export function getSafeApkUrl(raw?: string): string | null {
   }
 }
 
+function blobToBase64(blob: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onloadend = () => {
+      const result = typeof reader.result === 'string' ? reader.result : '';
+      const commaIdx = result.indexOf(',');
+      if (commaIdx === -1) {
+        reject(new Error('Invalid data URL'));
+        return;
+      }
+      resolve(result.slice(commaIdx + 1));
+    };
+    reader.onerror = () => reject(reader.error ?? new Error('Read failed'));
+    reader.readAsDataURL(blob);
+  });
+}
+
+function triggerWebBlobDownload(blob: Blob, fileName: string): void {
+  const objectUrl = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = objectUrl;
+  a.download = fileName;
+  a.rel = 'noopener noreferrer';
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  window.setTimeout(() => URL.revokeObjectURL(objectUrl), 15000);
+}
+
 /**
- * Triggers PDF download whether stored in Cloudflare R2 (pdf.url) or local IndexedDB (pdf.id).
+ * Downloads PDF reliably across Android APK WebView (online & offline via MediaStore / bundled APK assets),
+ * PWA/Service Worker offline cache, iPhone Safari, and desktop browsers.
  */
 export async function downloadPdfAttachment(pdf: PdfAttachment): Promise<boolean> {
+  const safeName = (pdf.fileName || 'Bitburger_Moschee.pdf').trim();
+
   if (pdf.url && isSafeHttpOrRelativeUrl(pdf.url)) {
-    const sep = pdf.url.includes('?') ? '&' : '?';
+    const cleanUrl = pdf.url.split('#')[0];
+    const isBundledStaticPdf = cleanUrl.startsWith('/pdfs/');
+    const fetchUrl = cleanUrl.startsWith('/api/files/')
+      ? `${cleanUrl}${cleanUrl.includes('?') ? '&' : '?'}download=1`
+      : cleanUrl;
+
+    // 1. Inside native Android APK: save directly into Android Downloads (MediaStore)
+    if (hasNativeDownloadBridge()) {
+      // If offline and this is a bundled official PDF, save straight from APK assets instantly
+      if (isBundledStaticPdf && isNativeAndroidOffline()) {
+        if (saveBundledAssetToAndroidDownloads(cleanUrl.slice(1), safeName)) {
+          return true;
+        }
+      }
+
+      try {
+        const res = await fetch(fetchUrl, { cache: 'default' });
+        if (res.ok) {
+          const blob = await res.blob();
+          if (blob.size > 0) {
+            const b64 = await blobToBase64(blob);
+            if (saveBase64ToAndroidDownloads(b64, 'application/pdf', safeName)) {
+              return true;
+            }
+          }
+        }
+      } catch {
+        // Offline or network failure — fall through to bundled APK asset or local IndexedDB
+      }
+
+      if (isBundledStaticPdf) {
+        if (saveBundledAssetToAndroidDownloads(cleanUrl.slice(1), safeName)) {
+          return true;
+        }
+      }
+
+      // Check local IndexedDB backup before giving up
+      const localBlob = await getBinaryFile(pdf.id);
+      if (localBlob && localBlob.size > 0) {
+        const b64 = await blobToBase64(localBlob);
+        if (saveBase64ToAndroidDownloads(b64, 'application/pdf', safeName)) {
+          return true;
+        }
+      }
+
+      return false;
+    }
+
+    // 2. Web / iPhone Safari / Desktop: fetch blob (uses SW offline cache!) then trigger download
+    try {
+      const res = await fetch(fetchUrl, { cache: 'default' });
+      if (res.ok) {
+        const blob = await res.blob();
+        if (blob.size > 0) {
+          triggerWebBlobDownload(blob, safeName);
+          return true;
+        }
+      }
+    } catch {
+      // Cross-origin or offline fallback
+    }
+
+    // Fallback: direct link (works for CORS-restricted external PDFs)
     const a = document.createElement('a');
-    a.href = `${pdf.url}${sep}download=1`;
-    a.download = pdf.fileName;
+    a.href = fetchUrl;
+    a.download = safeName;
+    a.target = '_blank';
     a.rel = 'noopener noreferrer';
     document.body.appendChild(a);
     a.click();
@@ -431,16 +532,20 @@ export async function downloadPdfAttachment(pdf: PdfAttachment): Promise<boolean
     return true;
   }
 
+  // 3. IndexedDB-only attachment (e.g. local preview mode)
   const blob = await getBinaryFile(pdf.id);
   if (!blob) return false;
-  const objectUrl = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = objectUrl;
-  a.download = pdf.fileName;
-  document.body.appendChild(a);
-  a.click();
-  document.body.removeChild(a);
-  URL.revokeObjectURL(objectUrl);
+
+  if (hasNativeDownloadBridge()) {
+    try {
+      const b64 = await blobToBase64(blob);
+      return saveBase64ToAndroidDownloads(b64, 'application/pdf', safeName);
+    } catch {
+      return false;
+    }
+  }
+
+  triggerWebBlobDownload(blob, safeName);
   return true;
 }
 

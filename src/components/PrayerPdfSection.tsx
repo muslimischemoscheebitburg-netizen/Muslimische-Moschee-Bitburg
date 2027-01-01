@@ -105,9 +105,7 @@ export const PrayerPdfSection: React.FC<PrayerPdfSectionProps> = ({
 
   const handleDownloadAttachment = async (pdf: PdfAttachment) => {
     const ok = await downloadPdfAttachment(pdf);
-    if (!ok) {
-      onNotify(t.toastPdfMissing);
-    }
+    onNotify(ok ? t.toastPdfDownloaded : t.toastPdfMissing);
   };
 
   const handlePreviewDirect = (pdf: PdfAttachment, title: string) => {
