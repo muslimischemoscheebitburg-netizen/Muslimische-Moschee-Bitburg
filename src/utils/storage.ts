@@ -141,10 +141,6 @@ export async function sha256Hex(input: string): Promise<string> {
     .join('');
 }
 
-// Verified SHA-256 hashes for initial access (changeable inside Admin Dashboard)
-const INITIAL_STEP1_HASH = '4eadc03703f082cb3509e37a32be95098055310f1a7815c1e2d8c6e66517d269'; // bitburg-admin
-const INITIAL_STEP2_HASH = '124009a66c40840a15d861388ee787448b1d894ffb7924529be4760e4a5e8d7f'; // moschee2026
-
 export function loadAuthHashes(): AdminAuthHashes {
   try {
     const raw = window.localStorage.getItem(AUTH_KEY);
@@ -153,11 +149,11 @@ export function loadAuthHashes(): AdminAuthHashes {
       if (parsed.step1Hash && parsed.step2Hash) return parsed;
     }
   } catch {
-    // fallback below
+    // ignore
   }
   return {
-    step1Hash: INITIAL_STEP1_HASH,
-    step2Hash: INITIAL_STEP2_HASH,
+    step1Hash: '',
+    step2Hash: '',
     updatedAt: '',
   };
 }

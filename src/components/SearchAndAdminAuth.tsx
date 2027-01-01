@@ -137,7 +137,7 @@ export const SearchOverlay: React.FC<SearchOverlayProps> = ({
           setStep('step2');
           setStep2Password('');
         }
-      } else {
+      } else if (authHashes.step1Hash && authHashes.step2Hash) {
         const hash = await sha256Hex(val);
         if (hash === authHashes.step1Hash) {
           setQuery('');
@@ -183,7 +183,7 @@ export const SearchOverlay: React.FC<SearchOverlayProps> = ({
           setErrorMsg(t.adminStep2Wrong);
           setStep2Password('');
         }
-      } else {
+      } else if (authHashes.step1Hash && authHashes.step2Hash) {
         const hash = await sha256Hex(step2Password);
         if (hash === authHashes.step2Hash) {
           onClose();
@@ -192,6 +192,8 @@ export const SearchOverlay: React.FC<SearchOverlayProps> = ({
           setErrorMsg(t.adminStep2Wrong);
           setStep2Password('');
         }
+      } else {
+        setErrorMsg(t.adminServerRequired);
       }
     } finally {
       setChecking(false);

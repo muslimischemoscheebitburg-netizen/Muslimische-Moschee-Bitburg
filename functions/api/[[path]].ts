@@ -42,6 +42,7 @@ interface Env {
   FILES?: R2Bucket;
   ADMIN_STEP1_PASSWORD?: string;
   ADMIN_STEP2_PASSWORD?: string;
+  SESSION_SECRET?: string;
   VAPID_PUBLIC_KEY?: string;
   VAPID_PRIVATE_KEY?: string;
   VAPID_SUBJECT?: string;
@@ -425,6 +426,54 @@ async function getAdminAuthRow(db: D1Database): Promise<AdminAuthRow | null> {
     .first<AdminAuthRow>();
 }
 
+async function signStatelessToken(
+  kind: 'challenge' | 'session',
+  ttlMs: number,
+  secret: string
+): Promise<string> {
+  const payload = JSON.stringify({ k: kind, e: Date.now() + ttlMs, n: randomHex(12) });
+  const payloadB64 = btoa(payload).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  const key = await crypto.subtle.importKey(
+    'raw',
+    new TextEncoder().encode(secret),
+    { name: 'HMAC', hash: 'SHA-256' },
+    false,
+    ['sign']
+  );
+  const sig = await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(payloadB64));
+  const sigHex = toHex(new Uint8Array(sig));
+  return `st1.${payloadB64}.${sigHex}`;
+}
+
+async function verifyStatelessToken(
+  token: string | null,
+  expectedKind: 'challenge' | 'session',
+  secret: string
+): Promise<boolean> {
+  if (!token || !token.startsWith('st1.') || !secret) return false;
+  const parts = token.split('.');
+  if (parts.length !== 3) return false;
+  const [, payloadB64, sigHex] = parts;
+  const key = await crypto.subtle.importKey(
+    'raw',
+    new TextEncoder().encode(secret),
+    { name: 'HMAC', hash: 'SHA-256' },
+    false,
+    ['sign']
+  );
+  const expectedSig = new Uint8Array(
+    await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(payloadB64))
+  );
+  if (!timingSafeEqualBytes(expectedSig, fromHex(sigHex))) return false;
+  try {
+    const padded = payloadB64.replace(/-/g, '+').replace(/_/g, '/');
+    const parsed = JSON.parse(atob(padded)) as { k?: string; e?: number };
+    return parsed.k === expectedKind && typeof parsed.e === 'number' && parsed.e > Date.now();
+  } catch {
+    return false;
+  }
+}
+
 export async function onRequest(context: PagesContext): Promise<Response> {
   const { request, env } = context;
   const db = env.db ?? env.DB;
@@ -440,15 +489,79 @@ export async function onRequest(context: PagesContext): Promise<Response> {
   const route = `/${segments.join('/')}`;
 
   if (method === 'GET' && route === '/health') {
+    const envPw = getEnvPasswords(env);
     return json({
       ok: true,
       backend: 'cloudflare',
       hasDb: Boolean(db),
       hasR2: Boolean(env.FILES),
+      authMode: envPw.active ? 'env' : db ? 'db' : 'unconfigured',
     });
   }
 
+  // Pure Cloudflare Pages mode (no D1 binding): verify Admin login strictly via Secrets + HMAC cookie
   if (!db) {
+    const envPw = getEnvPasswords(env);
+    const hmacSecret = (env.SESSION_SECRET ?? '').trim() || (envPw.active ? `bm:${envPw.step1}:${envPw.step2}` : '');
+
+    if (method === 'GET' && route === '/auth/status') {
+      return json({
+        configured: envPw.active,
+        mode: envPw.active ? 'env' : 'setup',
+        updatedAt: null,
+      });
+    }
+
+    if (method === 'GET' && route === '/auth/session') {
+      const tok = getBearerToken(request) ?? getCookieToken(request);
+      const authenticated = envPw.active && (await verifyStatelessToken(tok, 'session', hmacSecret));
+      return json({ authenticated });
+    }
+
+    if (method === 'POST' && route === '/auth/step1') {
+      if (!envPw.active) {
+        return json({ ok: false, error: 'ADMIN_STEP1_PASSWORD / ADMIN_STEP2_PASSWORD secrets are not set.' }, 503);
+      }
+      const body = await readJsonBody<{ password?: string }>(request);
+      const password = cleanText(body?.password, 128);
+      if (!password) return json({ ok: false });
+      const ok = await timingSafeEqualString(password, envPw.step1);
+      if (!ok) return json({ ok: false });
+      const challengeToken = await signStatelessToken('challenge', CHALLENGE_TTL_MS, hmacSecret);
+      return json({ ok: true, challengeToken });
+    }
+
+    if (method === 'POST' && route === '/auth/step2') {
+      if (!envPw.active) {
+        return json({ ok: false, error: 'ADMIN_STEP1_PASSWORD / ADMIN_STEP2_PASSWORD secrets are not set.' }, 503);
+      }
+      const body = await readJsonBody<{ challengeToken?: string; password?: string }>(request);
+      const challengeOk = await verifyStatelessToken(
+        cleanText(body?.challengeToken, 256) || null,
+        'challenge',
+        hmacSecret
+      );
+      if (!challengeOk) return json({ ok: false, error: 'Challenge expired' }, 401);
+      const password = cleanText(body?.password, 128);
+      if (!password) return json({ ok: false }, 401);
+      const ok = await timingSafeEqualString(password, envPw.step2);
+      if (!ok) return json({ ok: false }, 401);
+      const token = await signStatelessToken('session', SESSION_TTL_MS, hmacSecret);
+      return json(
+        { ok: true, token },
+        200,
+        { 'Set-Cookie': buildSessionCookie(token, request, url) }
+      );
+    }
+
+    if (method === 'POST' && route === '/auth/logout') {
+      return json(
+        { ok: true },
+        200,
+        { 'Set-Cookie': buildClearSessionCookie(request, url) }
+      );
+    }
+
     return json(
       { error: 'Cloudflare D1 binding "db" is not configured yet.' },
       503

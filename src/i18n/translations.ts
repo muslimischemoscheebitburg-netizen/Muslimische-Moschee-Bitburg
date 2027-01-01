@@ -531,6 +531,8 @@ export const UI_TEXT = {
     boardAutoNote: 'Automatisch für Bitburg',
     boardAlertsLink: 'Benachrichtigung & Adhan',
     boardPlansLink: 'PDF-Monatspläne',
+    offlineNotice: 'Offline-Modus — Gebetszeiten & gespeicherte Daten bleiben verfügbar.',
+    adminServerRequired: 'Admin-Anmeldung ist nur online über Cloudflare Pages Functions (Secrets) möglich.',
   },
   en: {
     siteName: 'Bitburg Mosque',
@@ -963,6 +965,8 @@ export const UI_TEXT = {
     boardAutoNote: 'Calculated for Bitburg',
     boardAlertsLink: 'Alerts & Adhan',
     boardPlansLink: 'Monthly PDFs',
+    offlineNotice: 'Offline mode — Prayer times & cached data remain available.',
+    adminServerRequired: 'Admin sign-in is only available online via Cloudflare Pages Functions (Secrets).',
   },
   ar: {
     siteName: 'مسجد بيتبورغ',
@@ -1395,5 +1399,7 @@ export const UI_TEXT = {
     boardAutoNote: 'توقيت بيتبورغ التلقائي',
     boardAlertsLink: 'التنبيه والأذان',
     boardPlansLink: 'الجداول الشهرية PDF',
+    offlineNotice: 'وضع عدم الاتصال — مواقيت الصلاة والبيانات المحفوظة متاحة.',
+    adminServerRequired: 'تسجيل دخول المشرف متاح فقط عبر الإنترنت بواسطة Cloudflare Pages Functions.',
   },
 } as const;

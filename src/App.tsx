@@ -1,5 +1,5 @@
 import React, { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
-import { ArrowRight, MapPin, X } from 'lucide-react';
+import { ArrowRight, MapPin, WifiOff, X } from 'lucide-react';
 import { DocumentsAndSchoolSection } from './components/DocumentsAndSchoolSection';
 import {
   ModernContactSection,
@@ -101,6 +101,20 @@ export function App() {
   const [donateOpen, setDonateOpen] = useState(false);
   const [legalTab, setLegalTab] = useState<LegalTab | null>(null);
   const [toast, setToast] = useState<string | null>(null);
+  const [isOnline, setIsOnline] = useState<boolean>(() =>
+    typeof navigator !== 'undefined' ? navigator.onLine : true
+  );
+
+  useEffect(() => {
+    const onOnline = () => setIsOnline(true);
+    const onOffline = () => setIsOnline(false);
+    window.addEventListener('online', onOnline);
+    window.addEventListener('offline', onOffline);
+    return () => {
+      window.removeEventListener('online', onOnline);
+      window.removeEventListener('offline', onOffline);
+    };
+  }, []);
 
   const t = UI_TEXT[lang];
 
@@ -149,7 +163,7 @@ export function App() {
                 rsvps: [],
               }
             : prev;
-          return {
+          const merged: MosqueSiteData = {
             ...base,
             events: base.events.map((ev) => ({
               ...ev,
@@ -159,6 +173,8 @@ export function App() {
                   : ev.initialRegistrations,
             })),
           };
+          saveSiteData({ ...merged, inquiries: [], rsvps: [] });
+          return merged;
         });
       } catch {
         // Keep defaults if DB has not been seeded yet
@@ -252,14 +268,21 @@ export function App() {
     if (cloudOnline && adminUnlocked) {
       if (saveTimerRef.current) window.clearTimeout(saveTimerRef.current);
       saveTimerRef.current = window.setTimeout(() => {
-        apiAdminSaveSite(next).catch((err) => {
-          if (err instanceof Error && err.message === 'UNAUTHORIZED') {
-            setAdminUnlocked(false);
-            notify(t.toastAdminExit);
-            return;
-          }
-          notify(t.cfSaveErr);
-        });
+        apiAdminSaveSite(next)
+          .then(() => {
+            saveSiteData({ ...next, inquiries: [], rsvps: [] });
+            if ('serviceWorker' in navigator && navigator.serviceWorker.controller) {
+              navigator.serviceWorker.controller.postMessage({ type: 'PURGE_CONTENT_CACHE' });
+            }
+          })
+          .catch((err) => {
+            if (err instanceof Error && err.message === 'UNAUTHORIZED') {
+              setAdminUnlocked(false);
+              notify(t.toastAdminExit);
+              return;
+            }
+            notify(t.cfSaveErr);
+          });
       }, 350);
     } else if (!cloudOnline) {
       saveSiteData(next);
@@ -807,6 +830,17 @@ export function App() {
         prayerLabel={prayerAlerts.nextPrayer.label}
         onStop={prayerAlerts.stopAudio}
       />
+
+      {!isOnline && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="fixed bottom-4 start-4 z-40 inline-flex max-w-[calc(100vw-2rem)] items-center gap-2 rounded-lg bg-[#071B15]/95 border border-[#D8BC79]/40 px-3.5 py-2 text-xs font-medium text-white shadow-lg"
+        >
+          <WifiOff className="h-3.5 w-3.5 text-[#E3C98C] shrink-0" />
+          <span>{t.offlineNotice}</span>
+        </div>
+      )}
 
       {toast && (
         <div

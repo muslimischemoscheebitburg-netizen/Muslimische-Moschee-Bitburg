@@ -1,23 +1,25 @@
-// Lean, Cloudflare-compatible Service Worker for Bitburger Moschee PWA
-// Bump CACHE_VERSION whenever you want to invalidate all cached assets.
-const CACHE_VERSION = 'bitburger-moschee-v5';
-const STATIC_PRECACHE = [
-  '/',
-  '/index.html',
-  '/manifest.json',
-  '/icon.svg',
-  '/pwa-192x192.png',
-  '/pwa-512x512.png',
-  '/apple-touch-icon.png',
-];
+// Bitburger Moschee — Cloudflare Pages Service Worker (Offline Cold-Start + Smart Updates)
+// During `npm run build`, vite.config.ts replaces CACHE_VERSION and CORE_PRECACHE with exact build hashes.
+const CACHE_VERSION = '__BM_CACHE_VERSION__';
+const RUNTIME_CACHE = `bm-runtime-${CACHE_VERSION}`;
+
+const CORE_PRECACHE = __BM_CORE_PRECACHE__;
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
     caches
       .open(CACHE_VERSION)
-      .then((cache) => cache.addAll(STATIC_PRECACHE))
+      .then((cache) =>
+        Promise.allSettled(
+          CORE_PRECACHE.map((url) =>
+            fetch(url, { cache: 'reload' }).then((res) => {
+              if (res && res.ok) return cache.put(url, res);
+              return undefined;
+            })
+          )
+        )
+      )
       .then(() => self.skipWaiting())
-      .catch(() => self.skipWaiting())
   );
 });
 
@@ -28,12 +30,30 @@ self.addEventListener('activate', (event) => {
       .then((keys) =>
         Promise.all(
           keys
-            .filter((key) => key !== CACHE_VERSION)
+            .filter((key) => key !== CACHE_VERSION && key !== RUNTIME_CACHE)
             .map((key) => caches.delete(key))
         )
       )
       .then(() => self.clients.claim())
   );
+});
+
+// Allow the app to trigger immediate activation or clear cached content after Admin updates
+self.addEventListener('message', (event) => {
+  const data = event.data || {};
+  if (data.type === 'SKIP_WAITING') {
+    self.skipWaiting();
+    return;
+  }
+  if (data.type === 'PURGE_CONTENT_CACHE') {
+    event.waitUntil(
+      caches.delete(RUNTIME_CACHE).then(() =>
+        caches.open(CACHE_VERSION).then((cache) =>
+          Promise.allSettled([cache.delete('/'), cache.delete('/index.html')])
+        )
+      )
+    );
+  }
 });
 
 // Background Web Push: arrives even when the browser or PWA is completely closed
@@ -80,7 +100,6 @@ self.addEventListener('push', (event) => {
   event.waitUntil(
     (async () => {
       await self.registration.showNotification(payload.title, options);
-      // If a window is currently open and the user opted into Adhan sound, trigger audio inside the app
       if (payload.playSound) {
         const clientList = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
         for (const client of clientList) {
@@ -125,7 +144,7 @@ self.addEventListener('fetch', (event) => {
   if (request.method !== 'GET') return;
 
   const url = new URL(request.url);
-  // Only handle same-origin HTTP(S) requests; always bypass /api/* and dev module paths.
+  // Only handle same-origin HTTP(S) requests; always bypass /api/*, /sw.js, and dev paths.
   if (url.origin !== self.location.origin) return;
   if (url.pathname === '/api' || url.pathname.startsWith('/api/')) return;
   if (url.pathname === '/sw.js') return;
@@ -134,12 +153,12 @@ self.addEventListener('fetch', (event) => {
     url.pathname.startsWith('/@fs') ||
     url.pathname.startsWith('/@react-refresh') ||
     url.pathname.startsWith('/node_modules/') ||
-    /\.(ts|tsx|jsx|mjs)$/.test(url.pathname)
+    /\.(ts|tsx|jsx)$/.test(url.pathname)
   ) {
     return;
   }
 
-  // Navigation requests (HTML pages): network-first with cached app-shell offline fallback.
+  // 1. Navigation requests (HTML app shell): Network-First with guaranteed offline fallback
   if (request.mode === 'navigate') {
     event.respondWith(
       fetch(request)
@@ -151,25 +170,59 @@ self.addEventListener('fetch', (event) => {
           return response;
         })
         .catch(async () => {
-          const cached = await caches.match('/index.html');
+          const cached =
+            (await caches.match('/index.html')) || (await caches.match('/'));
           return cached || Response.error();
         })
     );
     return;
   }
 
-  // Hashed Vite bundle assets & media: stale-while-revalidate for fast loads + fresh updates.
-  if (
-    url.pathname.startsWith('/assets/') ||
-    /\.(png|jpe?g|webp|svg|ico|woff2?|css|js)$/i.test(url.pathname)
-  ) {
+  // 2. PDFs & Manifest: Network-First so updates appear immediately online, yet stay offline-readable
+  if (url.pathname === '/manifest.json' || /\.pdf$/i.test(url.pathname)) {
+    event.respondWith(
+      fetch(request)
+        .then((response) => {
+          if (response.ok && response.type === 'basic') {
+            const copy = response.clone();
+            caches.open(RUNTIME_CACHE).then((cache) => cache.put(request, copy));
+          }
+          return response;
+        })
+        .catch(async () => {
+          const cached = await caches.match(request);
+          return cached || Response.error();
+        })
+    );
+    return;
+  }
+
+  // 3. Content-hashed Vite JS/CSS bundles: Cache-First (instant offline cold start!)
+  if (url.pathname.startsWith('/assets/')) {
+    event.respondWith(
+      caches.match(request).then((cached) => {
+        if (cached) return cached;
+        return fetch(request).then((response) => {
+          if (response.ok && response.type === 'basic') {
+            const copy = response.clone();
+            caches.open(CACHE_VERSION).then((cache) => cache.put(request, copy));
+          }
+          return response;
+        });
+      })
+    );
+    return;
+  }
+
+  // 4. Static media (icons, images, fonts, Adhan MP3): Stale-While-Revalidate
+  if (/\.(png|jpe?g|webp|svg|ico|woff2?|css|js|mp3)$/i.test(url.pathname)) {
     event.respondWith(
       caches.match(request).then((cached) => {
         const networkFetch = fetch(request)
           .then((response) => {
             if (response.ok && response.type === 'basic') {
               const copy = response.clone();
-              caches.open(CACHE_VERSION).then((cache) => cache.put(request, copy));
+              caches.open(RUNTIME_CACHE).then((cache) => cache.put(request, copy));
             }
             return response;
           })
