@@ -2,6 +2,14 @@
   "appId": "de.bitburgermoschee.app",
   "appName": "Bitburger Moschee",
   "webDir": "dist",
+  "server": {
+    "url": "https://moschee-bitburg.pages.dev",
+    "cleartext": false,
+    "allowNavigation": [
+      "moschee-bitburg.pages.dev"
+    ],
+    "errorPath": "offline-android.html"
+  },
   "android": {
     "allowMixedContent": false,
     "backgroundColor": "#071B15"

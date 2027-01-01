@@ -11,10 +11,17 @@ const androidRes = path.join(root, 'android', 'app', 'src', 'main', 'res');
 const rawDir = path.join(androidRes, 'raw');
 fs.mkdirSync(rawDir, { recursive: true });
 
-// 1. Bundle authentic Adhan MP3s as Android raw notification sounds
+// 1. Bundle all authentic Adhan MP3s as Android raw notification sounds
+//    (resource names must be lowercase [a-z0-9_])
 const audioMap = [
   ['public/audio/adhan.mp3', 'adhan.mp3'],
   ['public/audio/adhan-fajr.mp3', 'adhan_fajr.mp3'],
+  ['public/audio/adhan_makkah.mp3', 'adhan_makkah.mp3'],
+  ['public/audio/adhan_madinah.mp3', 'adhan_madinah.mp3'],
+  ['public/audio/adhan_alaqsa.mp3', 'adhan_alaqsa.mp3'],
+  ['public/audio/adhan_damascus.mp3', 'adhan_damascus.mp3'],
+  ['public/audio/adhan_egypt.mp3', 'adhan_egypt.mp3'],
+  ['public/audio/adhan_turkey.mp3', 'adhan_turkey.mp3'],
 ];
 for (const [srcRel, destName] of audioMap) {
   const src = path.join(root, srcRel);
@@ -79,6 +86,22 @@ public class MainActivity extends BridgeActivity {
         createAdhanChannels();
     }
 
+    private void createSoundChannel(
+            NotificationManager nm,
+            String id,
+            String name,
+            String description,
+            int rawResId,
+            AudioAttributes alarmAudio
+    ) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return;
+        NotificationChannel ch = new NotificationChannel(id, name, NotificationManager.IMPORTANCE_HIGH);
+        ch.setDescription(description);
+        ch.enableVibration(true);
+        ch.setSound(Uri.parse("android.resource://" + getPackageName() + "/" + rawResId), alarmAudio);
+        nm.createNotificationChannel(ch);
+    }
+
     private void createAdhanChannels() {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return;
         NotificationManager nm = getSystemService(NotificationManager.class);
@@ -89,33 +112,14 @@ public class MainActivity extends BridgeActivity {
                 .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
                 .build();
 
-        // Standard Adhan (Saad Al-Ghamdi)
-        NotificationChannel standard = new NotificationChannel(
-                "adhan_standard",
-                "Adhan (Saad Al-Ghamdi)",
-                NotificationManager.IMPORTANCE_HIGH
-        );
-        standard.setDescription("Gebetsruf zur genauen Gebetszeit");
-        standard.enableVibration(true);
-        standard.setSound(
-                Uri.parse("android.resource://" + getPackageName() + "/" + R.raw.adhan),
-                alarmAudio
-        );
-        nm.createNotificationChannel(standard);
-
-        // Fajr Adhan (Mishary Rashid al-Afasy)
-        NotificationChannel fajr = new NotificationChannel(
-                "adhan_fajr",
-                "Fajr Adhan",
-                NotificationManager.IMPORTANCE_HIGH
-        );
-        fajr.setDescription("Fajr-Gebetsruf am Morgen");
-        fajr.enableVibration(true);
-        fajr.setSound(
-                Uri.parse("android.resource://" + getPackageName() + "/" + R.raw.adhan_fajr),
-                alarmAudio
-        );
-        nm.createNotificationChannel(fajr);
+        createSoundChannel(nm, "adhan_standard", "Adhan (Saad Al-Ghamdi)", "Gebetsruf zur genauen Gebetszeit", R.raw.adhan, alarmAudio);
+        createSoundChannel(nm, "adhan_fajr", "Fajr Adhan (Al-Afasy)", "Fajr-Gebetsruf am Morgen", R.raw.adhan_fajr, alarmAudio);
+        createSoundChannel(nm, "adhan_makkah", "Adhan (Mekka)", "Masjid al-Haram, Mekka", R.raw.adhan_makkah, alarmAudio);
+        createSoundChannel(nm, "adhan_madinah", "Adhan (Medina)", "Masjid an-Nabawi, Medina", R.raw.adhan_madinah, alarmAudio);
+        createSoundChannel(nm, "adhan_alaqsa", "Adhan (Al-Aqsa)", "Al-Aqsa-Moschee, Jerusalem", R.raw.adhan_alaqsa, alarmAudio);
+        createSoundChannel(nm, "adhan_damascus", "Adhan (Omayyaden-Moschee)", "Damaskus, Syrien (Al-Minshawi)", R.raw.adhan_damascus, alarmAudio);
+        createSoundChannel(nm, "adhan_egypt", "Adhan (Ägypten)", "Klassischer Stil, Kairo", R.raw.adhan_egypt, alarmAudio);
+        createSoundChannel(nm, "adhan_turkey", "Adhan (Türkei)", "Osmanischer Stil, Istanbul", R.raw.adhan_turkey, alarmAudio);
 
         // Pre-reminder chime
         NotificationChannel pre = new NotificationChannel(
@@ -141,4 +145,5 @@ public class MainActivity extends BridgeActivity {
 `;
 fs.mkdirSync(mainJavaDir, { recursive: true });
 fs.writeFileSync(mainJavaPath, mainJavaContent, 'utf8');
-console.log('Patched MainActivity.java with native Adhan NotificationChannels');
+console.log('Patched MainActivity.java with all 8 native Adhan NotificationChannels');
+

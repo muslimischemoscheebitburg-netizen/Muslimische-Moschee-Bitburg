@@ -2,17 +2,89 @@ import { deleteBinaryFile, getBinaryFile, saveBinaryFile } from './storage';
 
 export const CUSTOM_ADHAN_KEY = 'bitburger_moschee_custom_adhan_mp3';
 
+export type AdhanVoiceId = 'saad' | 'makkah' | 'madinah' | 'alaqsa' | 'damascus' | 'egypt' | 'turkey';
+
+export interface AdhanVoiceOption {
+  id: AdhanVoiceId;
+  url: string;
+  androidChannelId: string;
+  androidSound: string;
+}
+
+export const ADHAN_VOICES: AdhanVoiceOption[] = [
+  {
+    id: 'saad',
+    url: '/audio/adhan.mp3?v=saad',
+    androidChannelId: 'adhan_standard',
+    androidSound: 'adhan.mp3',
+  },
+  {
+    id: 'makkah',
+    url: '/audio/adhan_makkah.mp3',
+    androidChannelId: 'adhan_makkah',
+    androidSound: 'adhan_makkah.mp3',
+  },
+  {
+    id: 'madinah',
+    url: '/audio/adhan_madinah.mp3',
+    androidChannelId: 'adhan_madinah',
+    androidSound: 'adhan_madinah.mp3',
+  },
+  {
+    id: 'alaqsa',
+    url: '/audio/adhan_alaqsa.mp3',
+    androidChannelId: 'adhan_alaqsa',
+    androidSound: 'adhan_alaqsa.mp3',
+  },
+  {
+    id: 'damascus',
+    url: '/audio/adhan_damascus.mp3',
+    androidChannelId: 'adhan_damascus',
+    androidSound: 'adhan_damascus.mp3',
+  },
+  {
+    id: 'egypt',
+    url: '/audio/adhan_egypt.mp3',
+    androidChannelId: 'adhan_egypt',
+    androidSound: 'adhan_egypt.mp3',
+  },
+  {
+    id: 'turkey',
+    url: '/audio/adhan_turkey.mp3',
+    androidChannelId: 'adhan_turkey',
+    androidSound: 'adhan_turkey.mp3',
+  },
+];
+
+export const DEFAULT_ADHAN_VOICE: AdhanVoiceId = 'saad';
+
+export function isValidAdhanVoice(value: unknown): value is AdhanVoiceId {
+  return ADHAN_VOICES.some((v) => v.id === value);
+}
+
+export function getAdhanVoiceOption(id?: AdhanVoiceId | string): AdhanVoiceOption {
+  return ADHAN_VOICES.find((v) => v.id === id) ?? ADHAN_VOICES[0];
+}
+
 let activeAudioEl: HTMLAudioElement | null = null;
 let activeObjectUrl: string | null = null;
 let activeAudioCtx: AudioContext | null = null;
 let stopTimer: number | null = null;
 let playingListeners = new Set<(playing: boolean) => void>();
+let voiceListeners = new Set<(voiceId: AdhanVoiceId | null) => void>();
 let currentlyPlaying = false;
+let currentlyPlayingVoiceId: AdhanVoiceId | null = null;
 
-function setPlaying(value: boolean) {
-  if (currentlyPlaying === value) return;
-  currentlyPlaying = value;
-  playingListeners.forEach((cb) => cb(value));
+function setPlaying(value: boolean, voiceId: AdhanVoiceId | null = null) {
+  const nextVoice = value ? voiceId : null;
+  if (currentlyPlaying !== value) {
+    currentlyPlaying = value;
+    playingListeners.forEach((cb) => cb(value));
+  }
+  if (currentlyPlayingVoiceId !== nextVoice) {
+    currentlyPlayingVoiceId = nextVoice;
+    voiceListeners.forEach((cb) => cb(nextVoice));
+  }
 }
 
 export function isAdhanPlaying(): boolean {
@@ -24,6 +96,14 @@ export function subscribeAdhanPlaying(cb: (playing: boolean) => void): () => voi
   cb(currentlyPlaying);
   return () => {
     playingListeners.delete(cb);
+  };
+}
+
+export function subscribeAdhanVoice(cb: (voiceId: AdhanVoiceId | null) => void): () => void {
+  voiceListeners.add(cb);
+  cb(currentlyPlayingVoiceId);
+  return () => {
+    voiceListeners.delete(cb);
   };
 }
 
@@ -129,41 +209,52 @@ export const DEFAULT_ADHAN_URL = '/audio/adhan.mp3?v=saad';
 export const DEFAULT_FAJR_ADHAN_URL = '/audio/adhan-fajr.mp3';
 
 /**
- * Plays the user's saved custom MP3 Adhan, or the built-in authentic Adhan
- * (Saad Al-Ghamdi for Dhuhr/Asr/Maghrib/Isha & preview; Mishary Rashid al-Afasy for Fajr).
+ * Plays the user's saved custom MP3 Adhan (unless ignoreCustom is true), or the selected built-in authentic Adhan
+ * (default Saad Al-Ghamdi for Dhuhr/Asr/Maghrib/Isha & Mishary Rashid al-Afasy for Fajr; plus Mekka, Medina, Al-Aqsa, Egypt, Turkey).
  * Falls back to a calm Web Audio chime only if audio playback fails offline.
  */
-export async function playAdhanAudio(prayerKey?: string): Promise<boolean> {
+export async function playAdhanAudio(
+  prayerKey?: string,
+  voiceId?: AdhanVoiceId,
+  ignoreCustom?: boolean
+): Promise<boolean> {
   stopAdhanAudio();
 
-  // 1. Prefer user-uploaded custom Adhan MP3 if present in IndexedDB
-  try {
-    const blob = await getBinaryFile(CUSTOM_ADHAN_KEY);
-    if (blob) {
-      const url = URL.createObjectURL(blob);
-      const audio = new Audio(url);
-      audio.preload = 'auto';
-      activeObjectUrl = url;
-      activeAudioEl = audio;
-      audio.addEventListener('ended', () => stopAdhanAudio());
-      audio.addEventListener('error', () => stopAdhanAudio());
-      setPlaying(true);
-      await audio.play();
-      return true;
+  const chosenVoice = getAdhanVoiceOption(voiceId);
+
+  // 1. Prefer user-uploaded custom Adhan MP3 if present in IndexedDB (unless previewing a built-in voice)
+  if (!ignoreCustom) {
+    try {
+      const blob = await getBinaryFile(CUSTOM_ADHAN_KEY);
+      if (blob) {
+        const url = URL.createObjectURL(blob);
+        const audio = new Audio(url);
+        audio.preload = 'auto';
+        activeObjectUrl = url;
+        activeAudioEl = audio;
+        audio.addEventListener('ended', () => stopAdhanAudio());
+        audio.addEventListener('error', () => stopAdhanAudio());
+        setPlaying(true, null);
+        await audio.play();
+        return true;
+      }
+    } catch {
+      stopAdhanAudio();
     }
-  } catch {
-    stopAdhanAudio();
   }
 
-  // 2. Built-in real human-voiced Public Domain Adhan MP3 (served locally from /audio/)
+  // 2. Built-in real human-voiced Adhan MP3 (served locally from /audio/)
   try {
-    const src = prayerKey === 'fajr' ? DEFAULT_FAJR_ADHAN_URL : DEFAULT_ADHAN_URL;
+    const src =
+      prayerKey === 'fajr' && chosenVoice.id === 'saad'
+        ? DEFAULT_FAJR_ADHAN_URL
+        : chosenVoice.url;
     const audio = new Audio(src);
     audio.preload = 'auto';
     activeAudioEl = audio;
     audio.addEventListener('ended', () => stopAdhanAudio());
     audio.addEventListener('error', () => stopAdhanAudio());
-    setPlaying(true);
+    setPlaying(true, chosenVoice.id);
     await audio.play();
     return true;
   } catch {
@@ -174,7 +265,7 @@ export async function playAdhanAudio(prayerKey?: string): Promise<boolean> {
   const ctx = getAudioContext();
   if (!ctx) return false;
   activeAudioCtx = ctx;
-  setPlaying(true);
+  setPlaying(true, null);
 
   try {
     const start = ctx.currentTime + 0.05;

@@ -5,6 +5,7 @@ import {
 } from '../data/prayerTimes2027';
 import { UI_TEXT } from '../i18n/translations';
 import { Lang } from '../types';
+import { AdhanVoiceId, getAdhanVoiceOption } from './adhanAudio';
 
 type PrayerKey = 'fajr' | 'dhuhr' | 'asr' | 'maghrib' | 'isha';
 
@@ -13,6 +14,7 @@ interface NativeScheduleSettings {
   leadMinutes: 0 | 5 | 10 | 15;
   notifyAtExact: boolean;
   playSound: boolean;
+  adhanVoice?: AdhanVoiceId;
   prayers: Record<PrayerKey, boolean>;
 }
 
@@ -186,22 +188,24 @@ export async function syncNativeAndroidPrayerAlarms(
 
         if (settings.notifyAtExact && prayerAt.getTime() > now) {
           const isFajr = key === 'fajr';
+          const chosenVoice = getAdhanVoiceOption(settings.adhanVoice);
+          const useSpecialFajr = isFajr && chosenVoice.id === 'saad';
           notifications.push({
             id: nextId++,
             title: t.alertExactTitle.replace('{prayer}', prayerLabel),
             body: t.alertExactBody.replace('{prayer}', prayerLabel),
             channelId: settings.playSound
-              ? isFajr
+              ? useSpecialFajr
                 ? 'adhan_fajr'
-                : 'adhan_standard'
+                : chosenVoice.androidChannelId
               : 'adhan_silent',
             sound: settings.playSound
-              ? isFajr
+              ? useSpecialFajr
                 ? 'adhan_fajr.mp3'
-                : 'adhan.mp3'
+                : chosenVoice.androidSound
               : undefined,
             schedule: { at: prayerAt, allowWhileIdle: true },
-            extra: { kind: 'exact', prayerKey: key },
+            extra: { kind: 'exact', prayerKey: key, adhanVoice: chosenVoice.id },
           });
         }
       }

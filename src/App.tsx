@@ -764,12 +764,15 @@ export function App() {
               prayerList={prayerAlerts.prayerList}
               nextPrayer={prayerAlerts.nextPrayer}
               isPlaying={prayerAlerts.isPlaying}
+              playingVoiceId={prayerAlerts.playingVoiceId}
               customFileName={prayerAlerts.customFileName}
               onToggleMaster={prayerAlerts.requestPermissionAndEnable}
               onTogglePrayer={prayerAlerts.togglePrayer}
               onChangeLead={prayerAlerts.setLeadMinutes}
               onToggleSound={prayerAlerts.toggleSound}
               onToggleExact={prayerAlerts.toggleExact}
+              onSelectVoice={prayerAlerts.setAdhanVoice}
+              onPreviewVoice={prayerAlerts.previewAdhanVoice}
               onTestPre={prayerAlerts.triggerTestPreAlert}
               onTestAdhan={prayerAlerts.triggerTestAdhan}
               onStopAudio={prayerAlerts.stopAudio}

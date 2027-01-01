@@ -1,8 +1,9 @@
 import React, { useRef, useState } from 'react';
-import { Bell, BellOff, Check, Music, ShieldCheck, Square, Trash2, Upload, Volume2, VolumeX } from 'lucide-react';
+import { Bell, BellOff, Check, Music, Play, ShieldCheck, Square, Trash2, Upload, Volume2, VolumeX } from 'lucide-react';
 import { UI_TEXT } from '../i18n/translations';
 import { Lang } from '../types';
 import { PrayerAlertSettings, PrayerKey } from '../hooks/usePrayerAlerts';
+import { ADHAN_VOICES, AdhanVoiceId } from '../utils/adhanAudio';
 
 interface PrayerAlertsPanelProps {
   lang: Lang;
@@ -14,12 +15,15 @@ interface PrayerAlertsPanelProps {
   prayerList: Array<{ key: PrayerKey; label: string; timeText: string }>;
   nextPrayer: { key: PrayerKey; label: string; timeText: string; minsLeft: number; isTomorrow: boolean };
   isPlaying: boolean;
+  playingVoiceId?: AdhanVoiceId | null;
   customFileName: string | null;
   onToggleMaster: () => void;
   onTogglePrayer: (key: PrayerKey) => void;
   onChangeLead: (mins: 0 | 5 | 10 | 15) => void;
   onToggleSound: () => void;
   onToggleExact: () => void;
+  onSelectVoice: (voiceId: AdhanVoiceId) => void;
+  onPreviewVoice: (voiceId: AdhanVoiceId) => void;
   onTestPre: () => void;
   onTestAdhan: () => void;
   onStopAudio: () => void;
@@ -37,12 +41,15 @@ export const PrayerAlertsPanel: React.FC<PrayerAlertsPanelProps> = ({
   prayerList,
   nextPrayer,
   isPlaying,
+  playingVoiceId,
   customFileName,
   onToggleMaster,
   onTogglePrayer,
   onChangeLead,
   onToggleSound,
   onToggleExact,
+  onSelectVoice,
+  onPreviewVoice,
   onTestPre,
   onTestAdhan,
   onStopAudio,
@@ -225,6 +232,72 @@ export const PrayerAlertsPanel: React.FC<PrayerAlertsPanelProps> = ({
               <span>{settings.playSound ? t.alertSoundOn : t.alertSoundOff}</span>
             </button>
           </div>
+        </div>
+      </div>
+
+      {/* Adhan Voice Selection (Saad Al-Ghamdi + 5 additional authentic recordings) */}
+      <div className="space-y-2.5 pt-3 border-t border-[#E1E6E3]">
+        <p className="text-xs font-medium uppercase tracking-wider text-[#67716B]">
+          {t.alertVoiceLabel}
+        </p>
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
+          {ADHAN_VOICES.map((voice) => {
+            const selected = !customFileName && settings.adhanVoice === voice.id;
+            const voicePlaying = isPlaying && playingVoiceId === voice.id;
+            return (
+              <div
+                key={voice.id}
+                className={`flex items-center justify-between gap-2 p-2.5 border transition-colors ${
+                  selected
+                    ? 'bg-white border-[var(--accent)] shadow-xs'
+                    : 'bg-white/80 border-[#DCE2DF] hover:border-[#B8C4BE]'
+                }`}
+                style={{ borderRadius: 'var(--radius-btn)' }}
+              >
+                <button
+                  type="button"
+                  onClick={() => onSelectVoice(voice.id)}
+                  aria-pressed={selected}
+                  className="flex flex-1 min-w-0 items-center gap-2.5 text-start cursor-pointer min-h-[40px]"
+                >
+                  <span
+                    aria-hidden="true"
+                    className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full border ${
+                      selected
+                        ? 'bg-[var(--accent)] border-[var(--accent)] text-white'
+                        : 'bg-[#F8FAF9] border-[#C5CFC9]'
+                    }`}
+                  >
+                    {selected && <Check className="h-3 w-3" />}
+                  </span>
+                  <div className="min-w-0">
+                    <p className="text-xs sm:text-sm font-semibold text-[#101613] truncate">
+                      {t.alertVoiceNames[voice.id]}
+                    </p>
+                    <p className="text-[11px] text-[#67716B] truncate">
+                      {t.alertVoiceSubs[voice.id]}
+                    </p>
+                  </div>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onPreviewVoice(voice.id)}
+                  aria-label={`${t.alertVoicePreviewAria}: ${t.alertVoiceNames[voice.id]}`}
+                  className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border transition-colors cursor-pointer ${
+                    voicePlaying
+                      ? 'bg-red-700 border-red-700 text-white hover:bg-red-800'
+                      : 'bg-[#F8FAF9] border-[#DCE2DF] text-[#101613] hover:border-[var(--accent)] hover:text-[var(--accent)]'
+                  }`}
+                >
+                  {voicePlaying ? (
+                    <Square className="h-3.5 w-3.5 fill-current" />
+                  ) : (
+                    <Play className="h-3.5 w-3.5 fill-current" />
+                  )}
+                </button>
+              </div>
+            );
+          })}
         </div>
       </div>
 
