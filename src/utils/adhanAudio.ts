@@ -205,6 +205,47 @@ export function playPreReminderChime(): void {
   }
 }
 
+export function getPreReminderRawName(
+  lang: 'de' | 'en' | 'ar',
+  prayerKey: string,
+  leadMinutes: 5 | 10 | 15
+): string {
+  const safeLang = lang === 'en' || lang === 'ar' ? lang : 'de';
+  const safePrayer =
+    prayerKey === 'dhuhr' || prayerKey === 'asr' || prayerKey === 'maghrib' || prayerKey === 'isha'
+      ? prayerKey
+      : 'fajr';
+  const safeMins = leadMinutes === 10 || leadMinutes === 15 ? leadMinutes : 5;
+  return `pre_${safeLang}_${safePrayer}_${safeMins}`;
+}
+
+/**
+ * Plays the real spoken trilingual voice reminder MP3 ("Fajr is in 15 minutes." / DE / AR).
+ * Falls back to the gentle chime only if MP3 playback fails offline.
+ */
+export async function playPreReminderVoice(
+  lang: 'de' | 'en' | 'ar',
+  prayerKey: string,
+  leadMinutes: 5 | 10 | 15
+): Promise<boolean> {
+  stopAdhanAudio();
+  const name = getPreReminderRawName(lang, prayerKey, leadMinutes);
+  try {
+    const audio = new Audio(`/audio/pre/${name}.mp3?v=male`);
+    audio.preload = 'auto';
+    activeAudioEl = audio;
+    audio.addEventListener('ended', () => stopAdhanAudio());
+    audio.addEventListener('error', () => stopAdhanAudio());
+    setPlaying(true, null);
+    await audio.play();
+    return true;
+  } catch {
+    stopAdhanAudio();
+    playPreReminderChime();
+    return false;
+  }
+}
+
 export const DEFAULT_ADHAN_URL = '/audio/adhan.mp3?v=saad';
 export const DEFAULT_FAJR_ADHAN_URL = '/audio/adhan-fajr.mp3';
 

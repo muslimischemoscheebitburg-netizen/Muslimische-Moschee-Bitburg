@@ -1,8 +1,8 @@
 import React, { useRef, useState } from 'react';
-import { Bell, BellOff, Check, Music, Play, ShieldCheck, Square, Trash2, Upload, Volume2, VolumeX } from 'lucide-react';
+import { Bell, BellOff, Check, MessageSquare, Music, Play, ShieldCheck, Square, Trash2, Upload, Volume2, VolumeX } from 'lucide-react';
 import { UI_TEXT } from '../i18n/translations';
 import { Lang } from '../types';
-import { PrayerAlertSettings, PrayerKey } from '../hooks/usePrayerAlerts';
+import { PrayerAlertSettings, PrayerKey, PreReminderMode } from '../hooks/usePrayerAlerts';
 import { ADHAN_VOICES, AdhanVoiceId } from '../utils/adhanAudio';
 
 interface PrayerAlertsPanelProps {
@@ -20,6 +20,7 @@ interface PrayerAlertsPanelProps {
   onToggleMaster: () => void;
   onTogglePrayer: (key: PrayerKey) => void;
   onChangeLead: (mins: 0 | 5 | 10 | 15) => void;
+  onChangePreMode: (mode: PreReminderMode) => void;
   onToggleSound: () => void;
   onToggleExact: () => void;
   onSelectVoice: (voiceId: AdhanVoiceId) => void;
@@ -46,6 +47,7 @@ export const PrayerAlertsPanel: React.FC<PrayerAlertsPanelProps> = ({
   onToggleMaster,
   onTogglePrayer,
   onChangeLead,
+  onChangePreMode,
   onToggleSound,
   onToggleExact,
   onSelectVoice,
@@ -170,27 +172,58 @@ export const PrayerAlertsPanel: React.FC<PrayerAlertsPanelProps> = ({
 
       {/* Reminder Timing & Sound Controls */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 pt-3 border-t border-[#E1E6E3]">
-        <div className="lg:col-span-6 space-y-2">
+        <div className="lg:col-span-6 space-y-2.5">
           <p className="text-xs font-medium uppercase tracking-wider text-[#67716B]">
             {t.alertLeadLabel}
           </p>
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
-            {([0, 5, 10, 15] as const).map((mins) => (
-              <button
-                key={mins}
-                type="button"
-                onClick={() => onChangeLead(mins)}
-                className={`min-h-[40px] px-2.5 py-2 text-xs font-medium transition-colors cursor-pointer whitespace-nowrap ${
-                  settings.leadMinutes === mins
-                    ? 'bg-[#071B15] text-white'
-                    : 'bg-white border border-[#DCE2DF] text-[#525C56] hover:text-[#101613]'
-                }`}
-                style={{ borderRadius: 'var(--radius-btn)' }}
-              >
-                {mins === 0 ? t.alertLeadNone : `${mins} ${t.alertMinBefore}`}
-              </button>
-            ))}
+          <div className="grid grid-cols-3 gap-1.5" role="group" aria-label={t.alertPreModeLabel}>
+            {(
+              [
+                { id: 'voice', label: t.alertPreModeVoice, Icon: Volume2 },
+                { id: 'text', label: t.alertPreModeText, Icon: MessageSquare },
+                { id: 'off', label: t.alertPreModeOff, Icon: BellOff },
+              ] as const
+            ).map(({ id, label, Icon }) => {
+              const active = settings.preReminderMode === id;
+              return (
+                <button
+                  key={id}
+                  type="button"
+                  onClick={() => onChangePreMode(id)}
+                  aria-pressed={active}
+                  className={`inline-flex min-h-[40px] items-center justify-center gap-1.5 px-2.5 py-2 text-xs font-medium border transition-colors cursor-pointer whitespace-nowrap ${
+                    active
+                      ? 'accent-bg-soft border-[var(--accent)] accent-text'
+                      : 'bg-white border-[#DCE2DF] text-[#525C56] hover:text-[#101613]'
+                  }`}
+                  style={{ borderRadius: 'var(--radius-btn)' }}
+                >
+                  <Icon className="h-3.5 w-3.5 shrink-0" />
+                  <span className="truncate">{label}</span>
+                </button>
+              );
+            })}
           </div>
+          {settings.preReminderMode !== 'off' && (
+            <div className="grid grid-cols-3 gap-1.5">
+              {([5, 10, 15] as const).map((mins) => (
+                <button
+                  key={mins}
+                  type="button"
+                  onClick={() => onChangeLead(mins)}
+                  aria-pressed={settings.leadMinutes === mins}
+                  className={`min-h-[40px] px-2.5 py-2 text-xs font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                    settings.leadMinutes === mins
+                      ? 'bg-[#071B15] text-white'
+                      : 'bg-white border border-[#DCE2DF] text-[#525C56] hover:text-[#101613]'
+                  }`}
+                  style={{ borderRadius: 'var(--radius-btn)' }}
+                >
+                  {mins} {t.alertMinBefore}
+                </button>
+              ))}
+            </div>
+          )}
         </div>
 
         <div className="lg:col-span-6 space-y-2">

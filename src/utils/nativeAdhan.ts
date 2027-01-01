@@ -5,13 +5,14 @@ import {
 } from '../data/prayerTimes2027';
 import { UI_TEXT } from '../i18n/translations';
 import { Lang } from '../types';
-import { AdhanVoiceId, getAdhanVoiceOption } from './adhanAudio';
+import { AdhanVoiceId, getAdhanVoiceOption, getPreReminderRawName } from './adhanAudio';
 
 type PrayerKey = 'fajr' | 'dhuhr' | 'asr' | 'maghrib' | 'isha';
 
 interface NativeScheduleSettings {
   enabled: boolean;
   leadMinutes: 0 | 5 | 10 | 15;
+  preReminderMode?: 'voice' | 'text' | 'off';
   notifyAtExact: boolean;
   playSound: boolean;
   adhanVoice?: AdhanVoiceId;
@@ -170,18 +171,26 @@ export async function syncNativeAndroidPrayerAlarms(
         const prayerAt = prayerDates[key];
         const prayerLabel = t.prayerNames[key];
 
-        if (settings.leadMinutes > 0) {
+        const preMode = settings.preReminderMode ?? (settings.leadMinutes === 0 ? 'off' : settings.playSound ? 'voice' : 'text');
+        if (preMode !== 'off' && settings.leadMinutes !== 0) {
           const preAt = new Date(prayerAt.getTime() - settings.leadMinutes * 60 * 1000);
           if (preAt.getTime() > now) {
+            const voiceRawName = getPreReminderRawName(lang, key, settings.leadMinutes);
             notifications.push({
               id: nextId++,
               title: t.alertPreTitle.replace('{prayer}', prayerLabel),
               body: t.alertPreBody
                 .replace('{prayer}', prayerLabel)
                 .replace('{mins}', String(settings.leadMinutes)),
-              channelId: settings.playSound ? 'adhan_pre' : 'adhan_silent',
+              channelId: preMode === 'voice' ? voiceRawName : 'adhan_silent',
+              sound: preMode === 'voice' ? `${voiceRawName}.mp3` : undefined,
               schedule: { at: preAt, allowWhileIdle: true },
-              extra: { kind: 'pre', prayerKey: key },
+              extra: {
+                kind: 'pre',
+                prayerKey: key,
+                preMode,
+                leadMinutes: String(settings.leadMinutes),
+              },
             });
           }
         }

@@ -769,6 +769,7 @@ export function App() {
               onToggleMaster={prayerAlerts.requestPermissionAndEnable}
               onTogglePrayer={prayerAlerts.togglePrayer}
               onChangeLead={prayerAlerts.setLeadMinutes}
+              onChangePreMode={prayerAlerts.setPreReminderMode}
               onToggleSound={prayerAlerts.toggleSound}
               onToggleExact={prayerAlerts.toggleExact}
               onSelectVoice={prayerAlerts.setAdhanVoice}

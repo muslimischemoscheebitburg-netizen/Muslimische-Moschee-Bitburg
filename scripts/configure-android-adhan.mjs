@@ -32,6 +32,16 @@ for (const [srcRel, destName] of audioMap) {
   console.log(`Copied ${srcRel} -> res/raw/${destName}`);
 }
 
+// 1b. Bundle all 45 trilingual spoken pre-reminder voice clips (DE / EN / AR, 5 prayers x 5/10/15 min)
+const preSrcDir = path.join(root, 'public', 'audio', 'pre');
+if (fs.existsSync(preSrcDir)) {
+  const preFiles = fs.readdirSync(preSrcDir).filter((f) => /^pre_(de|en|ar)_(fajr|dhuhr|asr|maghrib|isha)_(5|10|15)\.mp3$/.test(f));
+  for (const file of preFiles) {
+    fs.copyFileSync(path.join(preSrcDir, file), path.join(rawDir, file));
+  }
+  console.log(`Copied ${preFiles.length} spoken pre-reminder voice MP3s -> res/raw/`);
+}
+
 // 2. Replace default Android launcher icon PNGs with our mosque icon
 const iconSrc = path.join(root, 'public', 'pwa-512x512.png');
 if (fs.existsSync(iconSrc)) {
@@ -72,6 +82,7 @@ const mainJavaPath = path.join(mainJavaDir, 'MainActivity.java');
 const mainJavaContent = `package de.bitburgermoschee.app;
 
 import android.app.NotificationChannel;
+import android.app.NotificationChannelGroup;
 import android.app.NotificationManager;
 import android.media.AudioAttributes;
 import android.net.Uri;
@@ -102,6 +113,31 @@ public class MainActivity extends BridgeActivity {
         nm.createNotificationChannel(ch);
     }
 
+    private void createPreReminderVoiceChannels(NotificationManager nm, AudioAttributes alarmAudio) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return;
+        String groupId = "pre_reminders_voice";
+        nm.createNotificationChannelGroup(new NotificationChannelGroup(groupId, "Vorab-Sprachansagen (DE/EN/AR)"));
+        String[] langs = {"de", "en", "ar"};
+        String[] prayers = {"fajr", "dhuhr", "asr", "maghrib", "isha"};
+        int[] mins = {5, 10, 15};
+        for (String lang : langs) {
+            for (String prayer : prayers) {
+                for (int m : mins) {
+                    String key = "pre_" + lang + "_" + prayer + "_" + m;
+                    int rawResId = getResources().getIdentifier(key, "raw", getPackageName());
+                    if (rawResId == 0) continue;
+                    String label = prayer.substring(0, 1).toUpperCase() + prayer.substring(1) + " · " + m + " min (" + lang.toUpperCase() + ")";
+                    NotificationChannel ch = new NotificationChannel(key, label, NotificationManager.IMPORTANCE_HIGH);
+                    ch.setGroup(groupId);
+                    ch.setDescription("Gesprochene Vorab-Erinnerung");
+                    ch.enableVibration(true);
+                    ch.setSound(Uri.parse("android.resource://" + getPackageName() + "/" + rawResId), alarmAudio);
+                    nm.createNotificationChannel(ch);
+                }
+            }
+        }
+    }
+
     private void createAdhanChannels() {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return;
         NotificationManager nm = getSystemService(NotificationManager.class);
@@ -120,6 +156,8 @@ public class MainActivity extends BridgeActivity {
         createSoundChannel(nm, "adhan_damascus", "Adhan (Omayyaden-Moschee)", "Damaskus, Syrien (Al-Minshawi)", R.raw.adhan_damascus, alarmAudio);
         createSoundChannel(nm, "adhan_egypt", "Adhan (Ägypten)", "Klassischer Stil, Kairo", R.raw.adhan_egypt, alarmAudio);
         createSoundChannel(nm, "adhan_turkey", "Adhan (Türkei)", "Osmanischer Stil, Istanbul", R.raw.adhan_turkey, alarmAudio);
+
+        createPreReminderVoiceChannels(nm, alarmAudio);
 
         // Pre-reminder chime
         NotificationChannel pre = new NotificationChannel(
@@ -145,5 +183,5 @@ public class MainActivity extends BridgeActivity {
 `;
 fs.mkdirSync(mainJavaDir, { recursive: true });
 fs.writeFileSync(mainJavaPath, mainJavaContent, 'utf8');
-console.log('Patched MainActivity.java with all 8 native Adhan NotificationChannels');
+console.log('Patched MainActivity.java with all Adhan & spoken pre-reminder NotificationChannels');
 

@@ -12,7 +12,7 @@ import {
   getCustomAdhanFileName,
   isValidAdhanVoice,
   playAdhanAudio,
-  playPreReminderChime,
+  playPreReminderVoice,
   removeCustomAdhanFile,
   saveCustomAdhanFile,
   stopAdhanAudio,
@@ -36,10 +36,13 @@ export type PrayerKey = 'fajr' | 'dhuhr' | 'asr' | 'maghrib' | 'isha';
 
 export const PRAYER_KEYS: PrayerKey[] = ['fajr', 'dhuhr', 'asr', 'maghrib', 'isha'];
 
+export type PreReminderMode = 'voice' | 'text' | 'off';
+
 export interface PrayerAlertSettings {
   consentDecided: boolean;
   enabled: boolean;
   leadMinutes: 0 | 5 | 10 | 15;
+  preReminderMode: PreReminderMode;
   notifyAtExact: boolean;
   playSound: boolean;
   adhanVoice: AdhanVoiceId;
@@ -54,6 +57,7 @@ const DEFAULT_SETTINGS: PrayerAlertSettings = {
   consentDecided: false,
   enabled: false,
   leadMinutes: 5,
+  preReminderMode: 'voice',
   notifyAtExact: true,
   playSound: false,
   adhanVoice: DEFAULT_ADHAN_VOICE,
@@ -84,10 +88,22 @@ function loadSettings(): PrayerAlertSettings {
     if (!raw) return DEFAULT_SETTINGS;
     const parsed = JSON.parse(raw) as Partial<PrayerAlertSettings>;
     const lead = parsed.leadMinutes;
+    const validLead: 0 | 5 | 10 | 15 =
+      lead === 0 || lead === 5 || lead === 10 || lead === 15 ? lead : 5;
+    const rawMode = parsed.preReminderMode;
+    const preReminderMode: PreReminderMode =
+      rawMode === 'voice' || rawMode === 'text' || rawMode === 'off'
+        ? rawMode
+        : validLead === 0
+          ? 'off'
+          : parsed.playSound
+            ? 'voice'
+            : 'text';
     return {
       consentDecided: Boolean(parsed.consentDecided || parsed.enabled),
       enabled: Boolean(parsed.enabled),
-      leadMinutes: lead === 0 || lead === 5 || lead === 10 || lead === 15 ? lead : 5,
+      leadMinutes: preReminderMode === 'off' ? 0 : validLead === 0 ? 5 : validLead,
+      preReminderMode,
       notifyAtExact: parsed.notifyAtExact !== false,
       playSound: Boolean(parsed.playSound),
       adhanVoice: isValidAdhanVoice(parsed.adhanVoice)
@@ -276,16 +292,18 @@ export function usePrayerAlerts(lang: Lang, onNotify: (msg: string) => void) {
     const onMessage = (event: MessageEvent) => {
       const data = event.data as { type?: string; kind?: string; prayerKey?: string } | undefined;
       if (data?.type !== 'PRAYER_PUSH_AUDIO') return;
-      if (!settings.playSound) return;
       if (data.kind === 'pre') {
-        playPreReminderChime();
+        if (settings.preReminderMode === 'voice' && settings.leadMinutes !== 0) {
+          void playPreReminderVoice(lang, data.prayerKey ?? 'fajr', settings.leadMinutes);
+        }
       } else {
+        if (!settings.playSound) return;
         void playAdhanAudio(data.prayerKey, settings.adhanVoice);
       }
     };
     navigator.serviceWorker.addEventListener('message', onMessage);
     return () => navigator.serviceWorker.removeEventListener('message', onMessage);
-  }, [settings.playSound, settings.adhanVoice]);
+  }, [settings.playSound, settings.adhanVoice, settings.preReminderMode, settings.leadMinutes, lang]);
 
   // Keep current day & countdown fresh
   useEffect(() => {
@@ -572,7 +590,30 @@ export function usePrayerAlerts(lang: Lang, onNotify: (msg: string) => void) {
 
   const setLeadMinutes = useCallback(
     (leadMinutes: 0 | 5 | 10 | 15) => {
-      updateSettings({ ...settings, leadMinutes });
+      if (leadMinutes === 0) {
+        updateSettings({ ...settings, leadMinutes: 0, preReminderMode: 'off' });
+      } else {
+        updateSettings({
+          ...settings,
+          leadMinutes,
+          preReminderMode: settings.preReminderMode === 'off' ? 'voice' : settings.preReminderMode,
+        });
+      }
+    },
+    [settings, updateSettings]
+  );
+
+  const setPreReminderMode = useCallback(
+    (preReminderMode: PreReminderMode) => {
+      if (preReminderMode === 'off') {
+        updateSettings({ ...settings, preReminderMode: 'off', leadMinutes: 0 });
+      } else {
+        updateSettings({
+          ...settings,
+          preReminderMode,
+          leadMinutes: settings.leadMinutes === 0 ? 15 : settings.leadMinutes,
+        });
+      }
     },
     [settings, updateSettings]
   );
@@ -589,25 +630,28 @@ export function usePrayerAlerts(lang: Lang, onNotify: (msg: string) => void) {
   }, [settings, updateSettings]);
 
   const triggerTestPreAlert = useCallback(async () => {
-    const mins = settings.leadMinutes || 5;
+    const mins: 5 | 10 | 15 =
+      settings.leadMinutes === 10 || settings.leadMinutes === 15 ? settings.leadMinutes : 5;
     const msg = t.alertPreBody
       .replace('{prayer}', nextPrayer.label)
       .replace('{mins}', String(mins));
     onNotify(msg);
-    if (settings.playSound) playPreReminderChime();
+    if (settings.preReminderMode === 'voice') {
+      void playPreReminderVoice(lang, nextPrayer.key, mins);
+    }
 
     // If subscribed to real server Web Push, also send a real background push test
     if (pushActive && pushEndpoint) {
       const sent = await apiSendTestPush({
         endpoint: pushEndpoint,
         lang,
-        playSound: settings.playSound,
+        playSound: settings.preReminderMode === 'voice',
       });
       if (sent) return;
     }
 
     await showBrowserNotification(t.alertPreTitle.replace('{prayer}', nextPrayer.label), msg, 'prayer-test-pre');
-  }, [settings.leadMinutes, settings.playSound, nextPrayer.label, pushActive, pushEndpoint, lang, t, onNotify]);
+  }, [settings.leadMinutes, settings.preReminderMode, nextPrayer.label, nextPrayer.key, pushActive, pushEndpoint, lang, t, onNotify]);
 
   const setAdhanVoice = useCallback(
     (adhanVoice: AdhanVoiceId) => {
@@ -682,8 +726,8 @@ export function usePrayerAlerts(lang: Lang, onNotify: (msg: string) => void) {
         const prayerTime = times[key].getTime();
         const label = t.prayerNames[key];
 
-        // Pre-reminder (e.g., 5 min before)
-        if (settings.leadMinutes > 0) {
+        // Pre-reminder (e.g., 5 / 10 / 15 min before — voice / text / off)
+        if (settings.preReminderMode !== 'off' && settings.leadMinutes > 0) {
           const preTarget = prayerTime - settings.leadMinutes * 60000;
           const preId = `${dateKey}:${key}:pre:${settings.leadMinutes}`;
           if (!fired[preId] && now >= preTarget && now < preTarget + 90000) {
@@ -693,7 +737,9 @@ export function usePrayerAlerts(lang: Lang, onNotify: (msg: string) => void) {
               .replace('{prayer}', label)
               .replace('{mins}', String(settings.leadMinutes));
             onNotify(body);
-            if (settings.playSound) playPreReminderChime();
+            if (settings.preReminderMode === 'voice' && settings.leadMinutes !== 0) {
+              void playPreReminderVoice(lang, key, settings.leadMinutes);
+            }
             if (!pushActive) {
               void showBrowserNotification(title, body, preId);
             }
@@ -747,6 +793,7 @@ export function usePrayerAlerts(lang: Lang, onNotify: (msg: string) => void) {
     declineConsent,
     togglePrayer,
     setLeadMinutes,
+    setPreReminderMode,
     toggleSound,
     toggleExact,
     setAdhanVoice,

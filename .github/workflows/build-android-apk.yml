@@ -3,8 +3,15 @@ name: Android APK bauen (Bitburger Moschee)
 on:
   workflow_dispatch:
   push:
-    tags:
-      - 'apk-*'
+    branches:
+      - main
+    paths:
+      - 'public/audio/**'
+      - 'capacitor.config.json'
+      - 'scripts/configure-android-adhan.mjs'
+      - 'public/pwa-512x512.png'
+      - 'public/offline-android.html'
+      - '.github/workflows/build-android-apk.yml'
 
 permissions:
   contents: write
