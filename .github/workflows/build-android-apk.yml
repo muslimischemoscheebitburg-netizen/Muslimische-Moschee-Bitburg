@@ -1,0 +1,72 @@
+name: Android APK bauen (Bitburger Moschee)
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - 'apk-*'
+
+permissions:
+  contents: write
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Repository laden
+        uses: actions/checkout@v4
+
+      - name: Node.js einrichten
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Java 17 einrichten
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Web-App bauen (dist/)
+        run: |
+          npm ci
+          npm run build
+
+      - name: Capacitor Android-Projekt erzeugen (ohne package.json zu verändern)
+        run: |
+          npm install --no-save @capacitor/core@6 @capacitor/cli@6 @capacitor/android@6 @capacitor/local-notifications@6
+          npx cap add android
+          node scripts/configure-android-adhan.mjs
+          npx cap sync android
+
+      - name: Android APK kompilieren
+        working-directory: android
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleDebug
+          cp app/build/outputs/apk/debug/app-debug.apk ../Bitburger-Moschee.apk
+
+      - name: APK als Download-Artifact bereitstellen
+        uses: actions/upload-artifact@v4
+        with:
+          name: Bitburger-Moschee-APK
+          path: Bitburger-Moschee.apk
+          retention-days: 90
+
+      - name: APK als dauerhaften Direkt-Download (GitHub Release) veröffentlichen
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: android-latest
+          name: Bitburger Moschee — Android APK (mit echtem Adhan)
+          body: |
+            Direkter Download der Android-App **ohne Google Play Store**!
+
+            - Tippe auf einem **Android-Handy** in Chrome auf **`Bitburger-Moschee.apk`** zum Herunterladen.
+            - Beim Öffnen einmalig **„Aus dieser Quelle installieren“** erlauben.
+            - Danach in der App unter **Gebetsplan** Benachrichtigungen + Adhan aktivieren → **der echte Adhan von سعد الغامدي** klingelt auch bei geschlossener App und gesperrtem Bildschirm!
+
+            *(Hinweis: `.apk`-Dateien funktionieren nur auf Android. iPhone-Nutzer öffnen einfach `moschee-bitburg.pages.dev` in Safari → Teilen → „Zum Home-Bildschirm“.)*
+          files: Bitburger-Moschee.apk
+          make_latest: 'true'

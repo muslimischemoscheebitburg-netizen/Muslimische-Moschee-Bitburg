@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import {
+  ArrowLeft,
   Calendar,
   Check,
   Download,
@@ -53,6 +54,8 @@ import {
   apiDeleteFile,
   apiUploadFile,
   AuthMode,
+  getSafeApkUrl,
+  getSafePaypalUrl,
 } from '../utils/api';
 import {
   deleteBinaryFile,
@@ -77,6 +80,7 @@ interface AdminDashboardProps {
   lang: Lang;
   onChangeLang: (lang: Lang) => void;
   cloudOnline: boolean;
+  hasDb: boolean;
   hasR2: boolean;
   authMode: AuthMode;
   data: MosqueSiteData;
@@ -87,6 +91,7 @@ interface AdminDashboardProps {
   onDeleteInquiry: (id: string) => void;
   onPreviewPdf: (pdf: PdfAttachment, title: string) => void;
   onResetAll: () => void;
+  onViewPublicSite: () => void;
   onLogout: () => void;
   onNotify: (msg: string) => void;
 }
@@ -95,6 +100,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   lang,
   onChangeLang,
   cloudOnline,
+  hasDb,
   hasR2,
   authMode,
   data,
@@ -105,6 +111,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   onDeleteInquiry,
   onPreviewPdf,
   onResetAll,
+  onViewPublicSite,
   onLogout,
   onNotify,
 }) => {
@@ -396,7 +403,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     if (p2 && p2 !== p2c) { setPwError(true); setPwMessage(t.admPwMismatchErr); return; }
     if (!p1 && !p2) { setPwError(true); setPwMessage(t.admPwNoneErr); return; }
 
-    if (cloudOnline) {
+    if (cloudOnline && hasDb) {
       if ((p1 && p1.length < 6) || (p2 && p2.length < 6)) {
         setPwError(true);
         setPwMessage(t.cfSetupErrLen);
@@ -499,6 +506,15 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             </div>
             <button
               type="button"
+              onClick={onViewPublicSite}
+              aria-label={t.admViewSite}
+              title={t.admViewSite}
+              className="inline-flex h-10 w-10 items-center justify-center rounded-lg border border-white/20 text-white hover:bg-white/10 cursor-pointer"
+            >
+              <ArrowLeft className="h-4 w-4 rtl:rotate-180" />
+            </button>
+            <button
+              type="button"
               onClick={onLogout}
               aria-label={t.admLogout}
               title={t.admLogout}
@@ -538,8 +554,19 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             })}
             <button
               type="button"
+              onClick={() => {
+                setMobileMenuOpen(false);
+                onViewPublicSite();
+              }}
+              className="sm:col-span-2 mt-1 flex min-h-[44px] items-center justify-center gap-2 rounded-lg bg-[#D8BC79] px-4 py-2.5 text-sm font-semibold text-[#071B15] hover:bg-[#E3C98C] cursor-pointer"
+            >
+              <ArrowLeft className="h-4 w-4 rtl:rotate-180" />
+              {t.admViewSite}
+            </button>
+            <button
+              type="button"
               onClick={onLogout}
-              className="sm:col-span-2 mt-1 flex min-h-[44px] items-center justify-center gap-2 rounded-lg border border-white/20 px-4 py-2.5 text-sm font-medium text-white hover:bg-white/10 cursor-pointer"
+              className="sm:col-span-2 flex min-h-[44px] items-center justify-center gap-2 rounded-lg border border-white/20 px-4 py-2.5 text-sm font-medium text-white hover:bg-white/10 cursor-pointer"
             >
               <LogOut className="h-4 w-4" />
               {t.admLogout}
@@ -571,7 +598,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           <h1 className="mt-2 font-display text-xl font-bold tracking-tight">{t.admTitle}</h1>
           <p className="mt-0.5 text-xs text-white/65 truncate">{data.overrides.name || t.siteName}</p>
           {cloudOnline && (
-            <p className="mt-2 text-[11px] font-medium text-[#D8BC79]">{t.cfBackendBadge}</p>
+            <p className="mt-2 text-[11px] font-medium text-[#D8BC79]">
+              {hasDb ? t.cfBackendBadge : t.cfPagesAuthBadge}
+            </p>
           )}
         </div>
 
@@ -600,7 +629,15 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           })}
         </nav>
 
-        <div className="p-4 border-t border-white/10">
+        <div className="p-4 border-t border-white/10 space-y-2">
+          <button
+            type="button"
+            onClick={onViewPublicSite}
+            className="w-full inline-flex items-center justify-center gap-2 rounded-lg bg-[#D8BC79] px-4 py-2.5 text-sm font-semibold text-[#071B15] hover:bg-[#E3C98C] cursor-pointer"
+          >
+            <ArrowLeft className="h-4 w-4 rtl:rotate-180" />
+            {t.admViewSite}
+          </button>
           <button
             type="button"
             onClick={onLogout}
@@ -882,19 +919,46 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               <p className="mt-1 text-sm text-[#525C56]">{t.admTextsSub}</p>
             </div>
             <div className="card-modern p-6 space-y-4">
-              {(Object.keys(t.admTextLabels) as Array<keyof typeof t.admTextLabels>).map((key) => (
-                <div key={key}>
-                  <label className="block text-xs font-medium uppercase tracking-wider text-[#67716B] mb-1">
-                    {t.admTextLabels[key]}
-                  </label>
-                  <input
-                    type="text"
-                    value={data.overrides[key as keyof SiteContentOverrides] ?? ''}
-                    onChange={(e) => updateOverride(key as keyof SiteContentOverrides, e.target.value)}
-                    className="w-full rounded-lg border border-[#CFD7D3] px-3 py-2 text-sm"
-                  />
-                </div>
-              ))}
+              {(Object.keys(t.admTextLabels) as Array<keyof typeof t.admTextLabels>).map((key) => {
+                const val = data.overrides[key as keyof SiteContentOverrides] ?? '';
+                const isPaypalField = key === 'donationPaypalUrl';
+                const isApkField = key === 'androidApkUrl';
+                const paypalInvalid = isPaypalField && val.trim().length > 0 && !getSafePaypalUrl(val);
+                const apkInvalid = isApkField && val.trim().length > 0 && !getSafeApkUrl(val);
+                const invalid = paypalInvalid || apkInvalid;
+                return (
+                  <div key={key}>
+                    <label className="block text-xs font-medium uppercase tracking-wider text-[#67716B] mb-1">
+                      {t.admTextLabels[key]}
+                    </label>
+                    <input
+                      type={isPaypalField || isApkField ? 'url' : 'text'}
+                      value={val}
+                      placeholder={
+                        isPaypalField
+                          ? 'https://www.paypal.com/donate/?hosted_button_id=...'
+                          : isApkField
+                            ? 'https://github.com/.../releases/latest/download/Bitburger-Moschee.apk'
+                            : undefined
+                      }
+                      onChange={(e) => updateOverride(key as keyof SiteContentOverrides, e.target.value)}
+                      className={`w-full rounded-lg border px-3 py-2 text-sm ${
+                        invalid ? 'border-red-400 bg-red-50/40' : 'border-[#CFD7D3]'
+                      }`}
+                    />
+                    {isPaypalField && (
+                      <p className={`mt-1 text-xs ${paypalInvalid ? 'font-medium text-red-700' : 'text-[#67716B]'}`}>
+                        {paypalInvalid ? t.admPaypalInvalid : t.admPaypalHint}
+                      </p>
+                    )}
+                    {isApkField && (
+                      <p className={`mt-1 text-xs ${apkInvalid ? 'font-medium text-red-700' : 'text-[#67716B]'}`}>
+                        {apkInvalid ? t.admApkInvalid : t.admApkHint}
+                      </p>
+                    )}
+                  </div>
+                );
+              })}
             </div>
           </div>
         )}

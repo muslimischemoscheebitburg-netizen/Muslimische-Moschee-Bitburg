@@ -121,9 +121,17 @@ function isHttpsRequest(request: Request, url: URL): boolean {
 }
 
 function buildSessionCookie(token: string, request: Request, url: URL, maxAge = SESSION_TTL_SECONDS): string {
-  const base = `${ADMIN_COOKIE_NAME}=${encodeURIComponent(token)}; Path=/; HttpOnly; Max-Age=${maxAge}`;
+  const expires = new Date(Date.now() + maxAge * 1000).toUTCString();
+  const base = `${ADMIN_COOKIE_NAME}=${encodeURIComponent(token)}; Path=/; HttpOnly; Max-Age=${maxAge}; Expires=${expires}`;
   if (isHttpsRequest(request, url)) {
-    return `${base}; Secure; SameSite=None; Partitioned`;
+    const fetchDest = (request.headers.get('Sec-Fetch-Dest') ?? '').toLowerCase();
+    const fetchSite = (request.headers.get('Sec-Fetch-Site') ?? '').toLowerCase();
+    const isCrossSiteIframe = fetchDest === 'iframe' && fetchSite === 'cross-site';
+    if (isCrossSiteIframe) {
+      return `${base}; Secure; SameSite=None; Partitioned`;
+    }
+    // First-party HTTPS (Cloudflare Pages & installed iOS/Android PWA): Lax survives app closes & reboots reliably
+    return `${base}; Secure; SameSite=Lax`;
   }
   return `${base}; SameSite=Lax`;
 }
@@ -515,7 +523,20 @@ export async function onRequest(context: PagesContext): Promise<Response> {
     if (method === 'GET' && route === '/auth/session') {
       const tok = getBearerToken(request) ?? getCookieToken(request);
       const authenticated = envPw.active && (await verifyStatelessToken(tok, 'session', hmacSecret));
-      return json({ authenticated });
+      if (!authenticated) {
+        return json(
+          { authenticated: false },
+          200,
+          getCookieToken(request) ? { 'Set-Cookie': buildClearSessionCookie(request, url) } : undefined
+        );
+      }
+      // Slide stateless session token + persistent cookie so active admins stay signed in across reloads & reboots
+      const refreshedToken = await signStatelessToken('session', SESSION_TTL_MS, hmacSecret);
+      return json(
+        { authenticated: true },
+        200,
+        { 'Set-Cookie': buildSessionCookie(refreshedToken, request, url) }
+      );
     }
 
     if (method === 'POST' && route === '/auth/step1') {

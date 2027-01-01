@@ -35,6 +35,7 @@ import {
   MosqueEvent,
   SiteContentOverrides,
 } from '../types';
+import { getSafePaypalUrl } from '../utils/api';
 import { ResilientImage } from './ResilientImage';
 import { PWAInstallButton } from './PWAInstallButton';
 
@@ -931,7 +932,7 @@ export const ModernFooter: React.FC<{
           <button type="button" onClick={() => onOpenLegal('datenschutz')} className="hover:text-[#101613] cursor-pointer">
             {t.tabDatenschutz}
           </button>
-          <PWAInstallButton lang={lang} variant="footer" />
+          <PWAInstallButton lang={lang} variant="footer" androidApkUrl={overrides.androidApkUrl} />
         </div>
       </div>
       <div className="border-t border-[#ECEFED] py-4 px-5 sm:px-8">
@@ -961,6 +962,7 @@ export const ModernDonationModal: React.FC<{
     ? pickI18n(currentPurpose.labelI18n, currentPurpose.label, lang)
     : '';
   const targetEmail = overrides.email || 'muslimische.moschee.bitburg@gmail.com';
+  const safePaypalUrl = getSafePaypalUrl(overrides.donationPaypalUrl);
 
   return (
     <div role="dialog" aria-modal="true" className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4" onClick={onClose}>
@@ -1020,9 +1022,27 @@ export const ModernDonationModal: React.FC<{
           )}
         </div>
 
+        {safePaypalUrl && (
+          <div className="mt-5 space-y-2">
+            <a
+              href={safePaypalUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="w-full inline-flex items-center justify-center gap-2 rounded-lg bg-[#0070BA] hover:bg-[#005EA6] px-4 py-3 text-sm font-semibold text-white transition-colors"
+              style={{ borderRadius: 'var(--radius-btn)' }}
+            >
+              <span>{t.donatePaypalBtn}</span>
+              <ExternalLink className="h-4 w-4 shrink-0" />
+            </a>
+            <p className="text-[11px] leading-relaxed text-[#67716B] text-center">
+              {t.donatePaypalNote}
+            </p>
+          </div>
+        )}
+
         <a
           href={`mailto:${targetEmail}?subject=${encodeURIComponent(purposeLabel)}`}
-          className="mt-5 w-full inline-flex items-center justify-center gap-2 btn-accent px-4 py-2.5 text-sm font-medium"
+          className={`${safePaypalUrl ? 'mt-3 btn-outline-modern' : 'mt-5 btn-accent'} w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-medium`}
         >
           <Mail className="h-4 w-4" />
           {t.donateEmailBtn}

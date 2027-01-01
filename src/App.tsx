@@ -1,5 +1,5 @@
 import React, { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
-import { ArrowRight, MapPin, WifiOff, X } from 'lucide-react';
+import { ArrowRight, LayoutDashboard, MapPin, WifiOff, X } from 'lucide-react';
 import { DocumentsAndSchoolSection } from './components/DocumentsAndSchoolSection';
 import {
   ModernContactSection,
@@ -81,6 +81,40 @@ function darkenHex(hex: string, pct = 0.16): string {
   return `#${r.toString(16).padStart(2, '0')}${g.toString(16).padStart(2, '0')}${b.toString(16).padStart(2, '0')}`;
 }
 
+const ADMIN_SIGNED_IN_KEY = 'bitburger_moschee_admin_signed_in_v1';
+const ADMIN_VIEW_KEY = 'bitburger_moschee_admin_view_v1';
+
+function readPersistedAdminSignedIn(): boolean {
+  try {
+    return window.localStorage.getItem(ADMIN_SIGNED_IN_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+function readPersistedAdminView(): boolean {
+  try {
+    const saved = window.localStorage.getItem(ADMIN_VIEW_KEY);
+    return saved !== 'site';
+  } catch {
+    return true;
+  }
+}
+
+function writePersistedAdminState(signedIn: boolean, viewOpen: boolean): void {
+  try {
+    if (signedIn) {
+      window.localStorage.setItem(ADMIN_SIGNED_IN_KEY, '1');
+      window.localStorage.setItem(ADMIN_VIEW_KEY, viewOpen ? 'dashboard' : 'site');
+    } else {
+      window.localStorage.removeItem(ADMIN_SIGNED_IN_KEY);
+      window.localStorage.removeItem(ADMIN_VIEW_KEY);
+    }
+  } catch {
+    // ignore storage errors
+  }
+}
+
 export function App() {
   const [lang, setLangState] = useState<Lang>(() => loadLang());
   const [siteData, setSiteData] = useState<MosqueSiteData>(() =>
@@ -89,12 +123,18 @@ export function App() {
   const [authHashes, setAuthHashes] = useState<AdminAuthHashes>(() => loadAuthHashes());
 
   const [cloudOnline, setCloudOnline] = useState(false);
+  const [hasDb, setHasDb] = useState(false);
   const [hasR2, setHasR2] = useState(false);
   const [authMode, setAuthMode] = useState<AuthMode>('setup');
   const saveTimerRef = useRef<number | null>(null);
 
   const [searchOpen, setSearchOpen] = useState(false);
-  const [adminUnlocked, setAdminUnlocked] = useState(false);
+  const [adminSessionActive, setAdminSessionActive] = useState<boolean>(() =>
+    readPersistedAdminSignedIn()
+  );
+  const [adminViewOpen, setAdminViewOpen] = useState<boolean>(() =>
+    readPersistedAdminSignedIn() && readPersistedAdminView()
+  );
   const [activeDoc, setActiveDoc] = useState<MosqueDocument | null>(null);
   const [pdfPreview, setPdfPreview] = useState<{ pdf: PdfAttachment; title: string } | null>(null);
   const [contactSubject, setContactSubject] = useState('');
@@ -126,82 +166,101 @@ export function App() {
   const notify = useCallback((msg: string) => setToast(msg), []);
   const prayerAlerts = usePrayerAlerts(lang, notify);
 
-  // Detect Cloudflare D1/R2 backend & restore persistent admin session on startup
+  // Detect Cloudflare backend (Pages Functions / optional D1 & R2) & keep admin signed in persistently
   useEffect(() => {
     let active = true;
     checkCloudflareStatus().then(async (status) => {
       if (!active) return;
       if (!status.online) {
-        // Local-only mode (no server): remember unlocked UI state until user taps Abmelden.
-        try {
-          if (window.localStorage.getItem('bitburger_moschee_local_admin_v1') === '1') {
-            setAdminUnlocked(true);
-          }
-        } catch {
-          // ignore
+        // Offline or local-only mode: NEVER log the admin out — restore remembered UI state.
+        if (readPersistedAdminSignedIn()) {
+          setAdminSessionActive(true);
+          setAdminViewOpen(readPersistedAdminView());
         }
         return;
       }
       setCloudOnline(true);
+      setHasDb(status.hasDb);
       setHasR2(status.hasR2);
       setAuthMode(status.authMode);
       if (status.authUpdatedAt) {
         setAuthHashes((prev) => ({ ...prev, updatedAt: status.authUpdatedAt ?? prev.updatedAt }));
       }
-      try {
-        const pub = await apiLoadPublicSite();
-        if (!active) return;
-        const fallback = createInitialSiteData();
-        setSiteData((prev) => {
-          const base = pub.site
-            ? {
-                ...fallback,
-                ...pub.site,
-                media: upgradeLegacyMedia(pub.site.media, fallback.media),
-                monthlyPdfs: upgradeLegacyMonthlyPdfs(pub.site.monthlyPdfs, fallback.monthlyPdfs),
-                inquiries: [],
-                rsvps: [],
-              }
-            : prev;
-          const merged: MosqueSiteData = {
-            ...base,
-            events: base.events.map((ev) => ({
-              ...ev,
-              initialRegistrations:
-                pub.rsvpCounts[ev.id] !== undefined
-                  ? pub.rsvpCounts[ev.id]
-                  : ev.initialRegistrations,
-            })),
-          };
-          saveSiteData({ ...merged, inquiries: [], rsvps: [] });
-          return merged;
-        });
-      } catch {
-        // Keep defaults if DB has not been seeded yet
+      if (status.hasDb) {
+        try {
+          const pub = await apiLoadPublicSite();
+          if (!active) return;
+          const fallback = createInitialSiteData();
+          setSiteData((prev) => {
+            const base = pub.site
+              ? {
+                  ...fallback,
+                  ...pub.site,
+                  media: upgradeLegacyMedia(pub.site.media, fallback.media),
+                  monthlyPdfs: upgradeLegacyMonthlyPdfs(pub.site.monthlyPdfs, fallback.monthlyPdfs),
+                  inquiries: [],
+                  rsvps: [],
+                }
+              : prev;
+            const merged: MosqueSiteData = {
+              ...base,
+              events: base.events.map((ev) => ({
+                ...ev,
+                initialRegistrations:
+                  pub.rsvpCounts[ev.id] !== undefined
+                    ? pub.rsvpCounts[ev.id]
+                    : ev.initialRegistrations,
+              })),
+            };
+            saveSiteData({ ...merged, inquiries: [], rsvps: [] });
+            return merged;
+          });
+        } catch {
+          // Keep cached/default data if DB has not been seeded yet
+        }
       }
 
-      // Automatically stay signed in via server-verified HttpOnly cookie until explicit logout
-      const hasSession = await apiCheckAdminSession();
-      if (!active || !hasSession) return;
-      try {
-        const adminData = await apiAdminLoadData();
-        if (!active) return;
-        const fallback = createInitialSiteData();
-        setSiteData((prev) => ({
-          ...(adminData.site
-            ? {
-                ...fallback,
-                ...adminData.site,
-                media: upgradeLegacyMedia(adminData.site.media, fallback.media),
-                monthlyPdfs: upgradeLegacyMonthlyPdfs(adminData.site.monthlyPdfs, fallback.monthlyPdfs),
-              }
-            : prev),
-          inquiries: adminData.inquiries,
-          rsvps: adminData.rsvps,
-        }));
-        setAdminUnlocked(true);
-      } catch {
-        // Session revoked or unavailable — remain on public site
+      // Check long-lived server-verified HttpOnly cookie (400-day sliding TTL).
+      // Only clear signed-in state when the server EXPLICITLY returns 'unauthenticated'.
+      const sessionState = await apiCheckAdminSession();
+      if (!active) return;
+      if (sessionState === 'unauthenticated') {
+        writePersistedAdminState(false, false);
+        setAdminSessionActive(false);
+        setAdminViewOpen(false);
+        return;
+      }
+      if (sessionState === 'offline') {
+        // Network blip / offline: keep remembered signed-in state intact.
+        return;
+      }
+
+      // Authenticated! Keep the admin signed in and preserve their last view (dashboard or site preview).
+      const preferredView = readPersistedAdminSignedIn() ? readPersistedAdminView() : true;
+      writePersistedAdminState(true, preferredView);
+      setAdminSessionActive(true);
+      setAdminViewOpen(preferredView);
+
+      if (status.hasDb) {
+        try {
+          const adminData = await apiAdminLoadData();
+          if (!active) return;
+          const fallback = createInitialSiteData();
+          setSiteData((prev) => ({
+            ...(adminData.site
+              ? {
+                  ...fallback,
+                  ...adminData.site,
+                  media: upgradeLegacyMedia(adminData.site.media, fallback.media),
+                  monthlyPdfs: upgradeLegacyMonthlyPdfs(adminData.site.monthlyPdfs, fallback.monthlyPdfs),
+                }
+              : prev),
+            inquiries: adminData.inquiries,
+            rsvps: adminData.rsvps,
+          }));
+        } catch {
+          // Keep cached data if loading admin records temporarily failed
+        }
       }
     });
     return () => {
@@ -265,7 +324,7 @@ export function App() {
 
   const updateSiteData = (next: MosqueSiteData) => {
     setSiteData(next);
-    if (cloudOnline && adminUnlocked) {
+    if (cloudOnline && hasDb && adminSessionActive) {
       if (saveTimerRef.current) window.clearTimeout(saveTimerRef.current);
       saveTimerRef.current = window.setTimeout(() => {
         apiAdminSaveSite(next)
@@ -277,21 +336,23 @@ export function App() {
           })
           .catch((err) => {
             if (err instanceof Error && err.message === 'UNAUTHORIZED') {
-              setAdminUnlocked(false);
+              writePersistedAdminState(false, false);
+              setAdminSessionActive(false);
+              setAdminViewOpen(false);
               notify(t.toastAdminExit);
               return;
             }
             notify(t.cfSaveErr);
           });
       }, 350);
-    } else if (!cloudOnline) {
+    } else if (!hasDb) {
       saveSiteData(next);
     }
   };
 
   const updateAuth = (next: AdminAuthHashes) => {
     setAuthHashes(next);
-    if (!cloudOnline) saveAuthHashes(next);
+    if (!cloudOnline || !hasDb) saveAuthHashes(next);
   };
 
   const handleToggleInquiry = async (id: string, resolved: boolean) => {
@@ -300,7 +361,7 @@ export function App() {
       inquiries: siteData.inquiries.map((x) => (x.id === id ? { ...x, resolved } : x)),
     };
     setSiteData(next);
-    if (cloudOnline) {
+    if (cloudOnline && hasDb) {
       await apiAdminToggleInquiry(id, resolved).catch(() => notify(t.cfSaveErr));
     } else {
       saveSiteData(next);
@@ -313,7 +374,7 @@ export function App() {
       inquiries: siteData.inquiries.filter((x) => x.id !== id),
     };
     setSiteData(next);
-    if (cloudOnline) {
+    if (cloudOnline && hasDb) {
       await apiAdminDeleteInquiry(id).catch(() => notify(t.cfSaveErr));
     } else {
       saveSiteData(next);
@@ -321,7 +382,7 @@ export function App() {
   };
 
   const handleSaveInquiry = async (inq: ContactInquiry) => {
-    if (cloudOnline) {
+    if (cloudOnline && hasDb) {
       try {
         await apiSubmitInquiry({
           subject: inq.subject,
@@ -339,7 +400,7 @@ export function App() {
   };
 
   const handleSaveRsvp = async (rsvp: EventRsvp) => {
-    if (cloudOnline) {
+    if (cloudOnline && hasDb) {
       try {
         const res = await apiSubmitRsvp({
           eventId: rsvp.eventId,
@@ -367,7 +428,7 @@ export function App() {
 
   const handleCancelRsvp = async (eventId: string) => {
     const own = siteData.rsvps.find((r) => r.eventId === eventId);
-    if (cloudOnline && own) {
+    if (cloudOnline && hasDb && own) {
       try {
         const res = await apiCancelRsvp(eventId, own.email);
         setSiteData((prev) => ({
@@ -387,7 +448,7 @@ export function App() {
 
   const handleUnlockAdmin = async (newAuthMode?: AuthMode) => {
     if (newAuthMode) setAuthMode(newAuthMode);
-    if (cloudOnline) {
+    if (cloudOnline && hasDb) {
       try {
         const adminData = await apiAdminLoadData();
         const fallback = createInitialSiteData();
@@ -406,19 +467,27 @@ export function App() {
       } catch {
         notify(t.cfSaveErr);
       }
-    } else {
-      try {
-        window.localStorage.setItem('bitburger_moschee_local_admin_v1', '1');
-      } catch {
-        // ignore
-      }
     }
-    setAdminUnlocked(true);
+    writePersistedAdminState(true, true);
+    setAdminSessionActive(true);
+    setAdminViewOpen(true);
     notify(t.toastAdminWelcome);
   };
 
+  const handleViewPublicSite = () => {
+    writePersistedAdminState(true, false);
+    setAdminViewOpen(false);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const handleReturnToAdmin = () => {
+    writePersistedAdminState(true, true);
+    setAdminViewOpen(true);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
   const handleResetAll = async () => {
-    if (cloudOnline) {
+    if (cloudOnline && hasDb) {
       try {
         await apiAdminReset();
         const fresh = createInitialSiteData();
@@ -449,7 +518,7 @@ export function App() {
   const activeKhutba = getActiveKhutbaInfo(siteData.khutba);
   const uploadedCount = siteData.monthlyPdfs.filter((m) => m.pdf !== null).length;
 
-  if (adminUnlocked) {
+  if (adminSessionActive && adminViewOpen) {
     return (
       <>
         <Suspense fallback={<div className="min-h-screen flex items-center justify-center bg-[#F5F6F4] text-sm text-[#525C56]">…</div>}>
@@ -457,6 +526,7 @@ export function App() {
             lang={lang}
             onChangeLang={setLang}
             cloudOnline={cloudOnline}
+            hasDb={hasDb}
             hasR2={hasR2}
             authMode={authMode}
             data={siteData}
@@ -467,17 +537,14 @@ export function App() {
             onDeleteInquiry={handleDeleteInquiry}
             onPreviewPdf={(pdf, title) => setPdfPreview({ pdf, title })}
             onResetAll={handleResetAll}
+            onViewPublicSite={handleViewPublicSite}
             onLogout={() => {
               if (cloudOnline) {
                 void apiAuthLogout();
-              } else {
-                try {
-                  window.localStorage.removeItem('bitburger_moschee_local_admin_v1');
-                } catch {
-                  // ignore
-                }
               }
-              setAdminUnlocked(false);
+              writePersistedAdminState(false, false);
+              setAdminSessionActive(false);
+              setAdminViewOpen(false);
               notify(t.toastAdminExit);
             }}
             onNotify={notify}
@@ -526,6 +593,9 @@ export function App() {
         showSchool={siteData.design.showSchoolSection}
         showEvents={siteData.design.showEventsSection}
         onOpenSearch={() => setSearchOpen(true)}
+        adminSessionActive={adminSessionActive}
+        onOpenAdmin={handleReturnToAdmin}
+        androidApkUrl={siteData.overrides.androidApkUrl}
       />
 
       {siteData.design.showAnnouncementBar && (
@@ -842,11 +912,23 @@ export function App() {
         </div>
       )}
 
+      {adminSessionActive && !adminViewOpen && (
+        <button
+          type="button"
+          onClick={handleReturnToAdmin}
+          aria-label={t.admReturnDashboard}
+          className={`fixed ${prayerAlerts.isPlaying ? 'bottom-24' : 'bottom-5'} end-5 z-40 inline-flex min-h-[44px] items-center gap-2 rounded-lg bg-[#071B15] border border-[#D8BC79]/60 px-4 py-2.5 text-sm font-semibold text-[#E3C98C] shadow-xl hover:bg-[#0D2B22] cursor-pointer`}
+        >
+          <LayoutDashboard className="h-4 w-4 shrink-0" />
+          <span>{t.admReturnDashboard}</span>
+        </button>
+      )}
+
       {toast && (
         <div
           role="status"
           aria-live="polite"
-          className={`fixed ${prayerAlerts.isPlaying ? 'bottom-24' : 'bottom-5'} end-5 z-50 flex items-center gap-3 rounded-lg bg-[#071B15] px-4 py-3 text-sm text-white shadow-xl`}
+          className={`fixed ${prayerAlerts.isPlaying ? 'bottom-36' : adminSessionActive && !adminViewOpen ? 'bottom-20' : 'bottom-5'} end-5 z-50 flex items-center gap-3 rounded-lg bg-[#071B15] px-4 py-3 text-sm text-white shadow-xl`}
         >
           <span>{toast}</span>
           <button type="button" onClick={() => setToast(null)} aria-label={t.closeLabel} className="text-white/70 hover:text-white cursor-pointer">

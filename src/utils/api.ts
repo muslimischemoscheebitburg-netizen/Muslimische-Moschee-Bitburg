@@ -33,18 +33,20 @@ function authHeaders(extra?: Record<string, string>): Record<string, string> {
   return headers;
 }
 
-export async function apiCheckAdminSession(): Promise<boolean> {
+export type SessionCheckResult = 'authenticated' | 'unauthenticated' | 'offline';
+
+export async function apiCheckAdminSession(): Promise<SessionCheckResult> {
   try {
     const res = await fetch('/api/auth/session', {
       headers: authHeaders(),
       credentials: 'include',
       cache: 'no-store',
     });
-    if (!res.ok) return false;
+    if (!res.ok) return 'offline';
     const json = (await res.json()) as { authenticated?: boolean };
-    return Boolean(json.authenticated);
+    return json.authenticated ? 'authenticated' : 'unauthenticated';
   } catch {
-    return false;
+    return 'offline';
   }
 }
 
@@ -70,11 +72,11 @@ export async function checkCloudflareStatus(): Promise<BackendStatus> {
       hasDb?: boolean;
       hasR2?: boolean;
     };
-    if (!health.ok || health.backend !== 'cloudflare' || !health.hasDb) {
+    if (!health.ok || health.backend !== 'cloudflare') {
       return {
         online: false,
-        hasDb: Boolean(health.hasDb),
-        hasR2: Boolean(health.hasR2),
+        hasDb: false,
+        hasR2: false,
         authMode: 'setup',
         authUpdatedAt: null,
       };
@@ -93,7 +95,7 @@ export async function checkCloudflareStatus(): Promise<BackendStatus> {
 
     return {
       online: true,
-      hasDb: true,
+      hasDb: Boolean(health.hasDb),
       hasR2: Boolean(health.hasR2),
       authMode,
       authUpdatedAt,
@@ -375,6 +377,41 @@ export function isSafeHttpOrRelativeUrl(url?: string): boolean {
     return parsed.protocol === 'https:' || parsed.protocol === 'http:';
   } catch {
     return false;
+  }
+}
+
+export function getSafePaypalUrl(raw?: string): string | null {
+  const trimmed = (raw ?? '').trim();
+  if (!trimmed) return null;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== 'https:') return null;
+    const host = parsed.hostname.toLowerCase();
+    const isPaypal =
+      host === 'paypal.com' ||
+      host.endsWith('.paypal.com') ||
+      host === 'paypal.me' ||
+      host === 'www.paypal.me';
+    return isPaypal ? parsed.toString() : null;
+  } catch {
+    return null;
+  }
+}
+
+export const DEFAULT_ANDROID_APK_URL =
+  'https://github.com/muslimischemoscheebitburg-netizen/Muslimische-Moschee-Bitburg/releases/latest/download/Bitburger-Moschee.apk';
+
+export function getSafeApkUrl(raw?: string): string | null {
+  const trimmed = (raw ?? '').trim();
+  if (!trimmed) return null;
+  if (trimmed.startsWith('/') && /\.apk($|\?)/i.test(trimmed)) return trimmed;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== 'https:') return null;
+    if (!/\.apk$/i.test(parsed.pathname)) return null;
+    return parsed.toString();
+  } catch {
+    return null;
   }
 }
 

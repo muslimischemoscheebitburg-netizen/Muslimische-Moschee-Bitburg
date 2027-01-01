@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Menu, Search, X } from 'lucide-react';
+import { LayoutDashboard, Menu, Search, X } from 'lucide-react';
 import { UI_TEXT } from '../i18n/translations';
 import { Lang } from '../types';
 import { PWAInstallButton } from './PWAInstallButton';
@@ -11,6 +11,9 @@ interface ModernHeaderProps {
   showSchool: boolean;
   showEvents: boolean;
   onOpenSearch: () => void;
+  adminSessionActive?: boolean;
+  onOpenAdmin?: () => void;
+  androidApkUrl?: string;
 }
 
 const LANG_OPTIONS: Array<{ id: Lang; label: string; aria: string }> = [
@@ -26,6 +29,9 @@ export const ModernHeader: React.FC<ModernHeaderProps> = ({
   showSchool,
   showEvents,
   onOpenSearch,
+  adminSessionActive = false,
+  onOpenAdmin,
+  androidApkUrl,
 }) => {
   const [mobileOpen, setMobileOpen] = useState(false);
   const t = UI_TEXT[lang];
@@ -85,7 +91,20 @@ export const ModernHeader: React.FC<ModernHeaderProps> = ({
             ))}
           </div>
 
-          <PWAInstallButton lang={lang} variant="header" />
+          <PWAInstallButton lang={lang} variant="header" androidApkUrl={androidApkUrl} />
+
+          {adminSessionActive && onOpenAdmin && (
+            <button
+              type="button"
+              onClick={onOpenAdmin}
+              aria-label={t.admReturnDashboard}
+              title={t.admReturnDashboard}
+              className="inline-flex min-h-[38px] min-w-[38px] items-center justify-center gap-1.5 rounded-lg bg-[#071B15] px-2.5 sm:px-3 py-1.5 text-sm font-semibold text-[#E3C98C] hover:bg-[#0D2B22] cursor-pointer whitespace-nowrap shrink-0"
+            >
+              <LayoutDashboard className="h-4 w-4 shrink-0" />
+              <span className="hidden md:inline">{t.admReturnDashboard}</span>
+            </button>
+          )}
 
           <button
             type="button"
@@ -124,6 +143,19 @@ export const ModernHeader: React.FC<ModernHeaderProps> = ({
             ))}
           </div>
           <div className="mt-3 space-y-2">
+            {adminSessionActive && onOpenAdmin && (
+              <button
+                type="button"
+                onClick={() => {
+                  setMobileOpen(false);
+                  onOpenAdmin();
+                }}
+                className="w-full inline-flex items-center justify-center gap-2 rounded-lg bg-[#071B15] min-h-[46px] px-4 py-2.5 text-sm font-semibold text-[#E3C98C] hover:bg-[#0D2B22] cursor-pointer"
+              >
+                <LayoutDashboard className="h-4 w-4" />
+                {t.admReturnDashboard}
+              </button>
+            )}
             <button
               type="button"
               onClick={() => {
@@ -135,7 +167,7 @@ export const ModernHeader: React.FC<ModernHeaderProps> = ({
               <Search className="h-4 w-4" />
               {t.searchBtn}
             </button>
-            <PWAInstallButton lang={lang} variant="drawer" />
+            <PWAInstallButton lang={lang} variant="drawer" androidApkUrl={androidApkUrl} />
           </div>
         </nav>
       )}

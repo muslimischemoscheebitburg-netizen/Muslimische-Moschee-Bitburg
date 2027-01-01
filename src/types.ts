@@ -157,6 +157,8 @@ export interface SiteContentOverrides {
   schoolAgeGroups?: string;
   donationIban?: string;
   donationBankName?: string;
+  donationPaypalUrl?: string;
+  androidApkUrl?: string;
   boardMembers?: string;
   registerInfo?: string;
 }

@@ -21,6 +21,12 @@ import {
   apiSavePushSubscription,
   apiSendTestPush,
 } from '../utils/api';
+import {
+  checkNativeNotificationPermission,
+  isNativeAndroidApp,
+  requestNativeNotificationPermission,
+  syncNativeAndroidPrayerAlarms,
+} from '../utils/nativeAdhan';
 
 export type PrayerKey = 'fajr' | 'dhuhr' | 'asr' | 'maghrib' | 'isha';
 
@@ -235,12 +241,15 @@ export function usePrayerAlerts(lang: Lang, onNotify: (msg: string) => void) {
   const [nowTick, setNowTick] = useState(() => Date.now());
   const lastToggleAtRef = useRef<number>(0);
 
-  const notificationsSupported = typeof window !== 'undefined' && 'Notification' in window;
+  const nativeAndroid = typeof window !== 'undefined' && isNativeAndroidApp();
+  const notificationsSupported =
+    nativeAndroid || (typeof window !== 'undefined' && 'Notification' in window);
   const pushSupported =
+    !nativeAndroid &&
     typeof window !== 'undefined' &&
     'serviceWorker' in navigator &&
     'PushManager' in window &&
-    notificationsSupported;
+    'Notification' in window;
 
   useEffect(() => {
     return subscribeAdhanPlaying(setIsPlaying);
@@ -334,8 +343,27 @@ export function usePrayerAlerts(lang: Lang, onNotify: (msg: string) => void) {
     [pushSupported]
   );
 
-  // Re-sync device subscription whenever preferences or language change while enabled
+  // Native Android APK: keep real OS exact Adhan alarms synced for the next 10 days (once per day or on change)
+  const todayKey = formatBerlinDateKey(new Date(nowTick));
   useEffect(() => {
+    if (!nativeAndroid) return;
+    let active = true;
+    void (async () => {
+      const perm = await checkNativeNotificationPermission();
+      if (!active) return;
+      setPermission(perm);
+      const ok = await syncNativeAndroidPrayerAlarms(settings, lang);
+      if (!active) return;
+      setPushActive(Boolean(settings.enabled && ok));
+    })();
+    return () => {
+      active = false;
+    };
+  }, [nativeAndroid, settings, lang, todayKey]);
+
+  // Re-sync browser Web Push subscription whenever preferences or language change while enabled
+  useEffect(() => {
+    if (nativeAndroid) return;
     if (!settings.enabled || permission !== 'granted') {
       if (pushActive && !settings.enabled) {
         void syncPushSubscription(settings, lang);
@@ -344,7 +372,7 @@ export function usePrayerAlerts(lang: Lang, onNotify: (msg: string) => void) {
     }
     void syncPushSubscription(settings, lang);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [settings, lang, permission]);
+  }, [nativeAndroid, settings, lang, permission]);
 
   const todayResult = useMemo(() => {
     return computeBitburgPrayerTimes(new Date(nowTick));
@@ -420,12 +448,23 @@ export function usePrayerAlerts(lang: Lang, onNotify: (msg: string) => void) {
       stopAdhanAudio();
       const next = { ...settings, consentDecided: true, enabled: false };
       updateSettings(next);
-      void syncPushSubscription(next, lang);
+      if (nativeAndroid) {
+        void syncNativeAndroidPrayerAlarms(next, lang);
+        setPushActive(false);
+      } else {
+        void syncPushSubscription(next, lang);
+      }
       onNotify(t.alertToastOff);
       return;
     }
 
-    if (notificationsSupported && Notification.permission === 'default') {
+    if (nativeAndroid) {
+      const granted = await requestNativeNotificationPermission();
+      setPermission(granted ? 'granted' : 'denied');
+      if (!granted) {
+        onNotify(t.alertToastPermissionDenied);
+      }
+    } else if (notificationsSupported && Notification.permission === 'default') {
       try {
         const result = await Notification.requestPermission();
         setPermission(result);
@@ -441,24 +480,36 @@ export function usePrayerAlerts(lang: Lang, onNotify: (msg: string) => void) {
 
     const next = { ...settings, consentDecided: true, enabled: true };
     updateSettings(next);
+    if (nativeAndroid) {
+      const ok = await syncNativeAndroidPrayerAlarms(next, lang);
+      setPushActive(ok);
+    }
     onNotify(t.alertToastOn);
-  }, [isPlaying, settings, notificationsSupported, updateSettings, syncPushSubscription, lang, onNotify, t]);
+  }, [nativeAndroid, isPlaying, settings, notificationsSupported, updateSettings, syncPushSubscription, lang, onNotify, t]);
 
   const acceptConsent = useCallback(
     async (enableAdhan: boolean) => {
-      let perm: NotificationPermission = notificationsSupported ? Notification.permission : 'denied';
-      if (notificationsSupported && perm === 'default') {
-        try {
-          perm = await Notification.requestPermission();
-          setPermission(perm);
-          if (perm === 'denied') {
-            onNotify(t.alertToastPermissionDenied);
-          }
-        } catch {
-          // continue with in-app reminders
+      if (nativeAndroid) {
+        const granted = await requestNativeNotificationPermission();
+        setPermission(granted ? 'granted' : 'denied');
+        if (!granted) {
+          onNotify(t.alertToastPermissionDenied);
         }
-      } else if (notificationsSupported) {
-        setPermission(perm);
+      } else {
+        let perm: NotificationPermission = notificationsSupported ? Notification.permission : 'denied';
+        if (notificationsSupported && perm === 'default') {
+          try {
+            perm = await Notification.requestPermission();
+            setPermission(perm);
+            if (perm === 'denied') {
+              onNotify(t.alertToastPermissionDenied);
+            }
+          } catch {
+            // continue with in-app reminders
+          }
+        } else if (notificationsSupported) {
+          setPermission(perm);
+        }
       }
       const next = {
         ...settings,
@@ -467,9 +518,13 @@ export function usePrayerAlerts(lang: Lang, onNotify: (msg: string) => void) {
         playSound: enableAdhan,
       };
       updateSettings(next);
+      if (nativeAndroid) {
+        const ok = await syncNativeAndroidPrayerAlarms(next, lang);
+        setPushActive(ok);
+      }
       onNotify(enableAdhan ? t.alertToastOn : t.alertToastSilentOn);
     },
-    [notificationsSupported, settings, updateSettings, onNotify, t]
+    [nativeAndroid, notificationsSupported, settings, updateSettings, lang, onNotify, t]
   );
 
   const declineConsent = useCallback(() => {
@@ -481,9 +536,14 @@ export function usePrayerAlerts(lang: Lang, onNotify: (msg: string) => void) {
       playSound: false,
     };
     updateSettings(next);
-    void syncPushSubscription(next, lang);
+    if (nativeAndroid) {
+      void syncNativeAndroidPrayerAlarms(next, lang);
+      setPushActive(false);
+    } else {
+      void syncPushSubscription(next, lang);
+    }
     onNotify(t.alertToastDeclined);
-  }, [settings, updateSettings, syncPushSubscription, lang, onNotify, t]);
+  }, [nativeAndroid, settings, updateSettings, syncPushSubscription, lang, onNotify, t]);
 
   const togglePrayer = useCallback(
     (key: PrayerKey) => {
