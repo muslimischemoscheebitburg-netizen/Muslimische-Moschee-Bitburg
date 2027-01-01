@@ -34,6 +34,7 @@ import {
   MONTH_NAMES,
   UI_TEXT,
 } from '../i18n/translations';
+import { FestivalModeCard } from './FestivalModeCard';
 import {
   AdminAuthHashes,
   DesignAccentPreset,
@@ -675,6 +676,11 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 <p className="mt-2 font-mono-nums text-3xl font-bold text-[#101613]">{openInquiries}</p>
               </div>
             </div>
+            <FestivalModeCard
+              lang={lang}
+              design={data.design}
+              onChange={(nextDesign) => onUpdateData({ ...data, design: nextDesign })}
+            />
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
               {[
                 { id: 'pdfs' as AdminTab, title: t.admNavPdfs, desc: t.admCardPdfsDesc },
@@ -1007,6 +1013,11 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               <h2 className="font-display text-3xl font-bold">{t.admDesignTitle}</h2>
               <p className="mt-1 text-sm text-[#525C56]">{t.admDesignSub}</p>
             </div>
+            <FestivalModeCard
+              lang={lang}
+              design={data.design}
+              onChange={(nextDesign) => onUpdateData({ ...data, design: nextDesign })}
+            />
             <div className="card-modern p-6 space-y-6">
               <div>
                 <p className="text-xs font-medium uppercase tracking-wider text-[#67716B] mb-3">{t.admAccentColor}</p>

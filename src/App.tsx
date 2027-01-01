@@ -46,6 +46,7 @@ import {
   MosqueSiteData,
   PdfAttachment,
 } from './types';
+import { FESTIVAL_THEMES, normalizeFestivalMode } from './utils/festivalTheme';
 import {
   apiAdminDeleteInquiry,
   apiAdminLoadData,
@@ -280,15 +281,38 @@ export function App() {
     root.lang = lang;
     root.dir = lang === 'ar' ? 'rtl' : 'ltr';
 
+    const festivalMode = normalizeFestivalMode(siteData.design.festivalMode);
+    const activeFestivalTheme = festivalMode === 'none' ? null : FESTIVAL_THEMES[festivalMode];
+
+    if (festivalMode === 'none') {
+      delete root.dataset.festival;
+    } else {
+      root.dataset.festival = festivalMode;
+    }
+
     const preset = ACCENT_PRESETS[siteData.design.accentPreset] ?? ACCENT_PRESETS.emerald;
-    const accent = siteData.design.useCustomAccent ? siteData.design.customAccentHex : preset.primary;
-    const hover = siteData.design.useCustomAccent ? darkenHex(accent, 0.18) : preset.hover;
-    const soft = siteData.design.useCustomAccent ? `${accent}14` : preset.soft;
+    const accent = activeFestivalTheme
+      ? activeFestivalTheme.accent
+      : siteData.design.useCustomAccent
+        ? siteData.design.customAccentHex
+        : preset.primary;
+    const hover = activeFestivalTheme
+      ? activeFestivalTheme.accentHover
+      : siteData.design.useCustomAccent
+        ? darkenHex(accent, 0.18)
+        : preset.hover;
+    const soft = activeFestivalTheme
+      ? activeFestivalTheme.accentSoft
+      : siteData.design.useCustomAccent
+        ? `${accent}14`
+        : preset.soft;
 
     root.style.setProperty('--accent', accent);
     root.style.setProperty('--accent-hover', hover);
     root.style.setProperty('--accent-soft', soft);
-    root.style.setProperty('--dark-surface', preset.darkSurface);
+    root.style.setProperty('--dark-surface', activeFestivalTheme ? activeFestivalTheme.darkSurface : preset.darkSurface);
+    root.style.setProperty('--gold', activeFestivalTheme ? activeFestivalTheme.gold : '#C4A052');
+    root.style.setProperty('--gold-soft', activeFestivalTheme ? activeFestivalTheme.goldSoft : '#F7F1E2');
 
     const cardRadius =
       siteData.design.radius === 'sharp' ? '2px' : siteData.design.radius === 'soft' ? '22px' : '14px';
@@ -582,10 +606,16 @@ export function App() {
     );
   }
 
-  const isLightHero = siteData.design.heroMode === 'light';
+  const activeFestivalMode = normalizeFestivalMode(siteData.design.festivalMode);
+  const activeFestivalTheme =
+    activeFestivalMode === 'none' ? null : FESTIVAL_THEMES[activeFestivalMode];
+  const activeFestivalCopy =
+    activeFestivalMode === 'none' ? null : t.festContent[activeFestivalMode];
+  const customFestivalNote = siteData.design.festivalNote?.trim() || '';
+  const isLightHero = !activeFestivalTheme && siteData.design.heroMode === 'light';
 
   return (
-    <div id="top" className="min-h-screen bg-[#F5F6F4] text-[#101613] flex flex-col">
+    <div id="top" className="min-h-screen text-[#101613] flex flex-col">
       <ModernHeader
         siteName={siteName}
         lang={lang}
@@ -604,10 +634,12 @@ export function App() {
           style={{ backgroundColor: 'var(--dark-surface)' }}
         >
           <div className="mx-auto max-w-6xl px-5 sm:px-8 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs sm:text-sm">
-            <p className="text-white/90">
-              {siteData.overrides.announcementText || t.announcementDefault}
+            <p className="text-white/95">
+              {activeFestivalCopy
+                ? customFestivalNote || activeFestivalCopy.announcement
+                : siteData.overrides.announcementText || t.announcementDefault}
             </p>
-            <span className="font-mono-nums text-[#D8BC79] shrink-0">
+            <span className="font-mono-nums shrink-0" style={{ color: 'var(--gold)' }}>
               {t.khutbaTitle}: {activeKhutba.activeTime} ({activeKhutba.isSummer ? t.seasonSummerShort : t.seasonWinterShort})
             </span>
           </div>
@@ -615,20 +647,27 @@ export function App() {
       )}
 
       <main className="flex-1">
-        {/* PRESTIGIOUS FULL-BLEED ARCHITECTURAL HERO */}
-        <section className={`relative overflow-hidden ${isLightHero ? 'bg-white text-[#101613]' : 'bg-[#071B15] text-white'}`}>
+        {/* PRESTIGIOUS FULL-BLEED ARCHITECTURAL HERO (Transforms cleanly during Ramadan / Eid) */}
+        <section
+          className={`relative overflow-hidden ${isLightHero ? 'bg-white text-[#101613]' : 'text-white'}`}
+          style={isLightHero ? undefined : { backgroundColor: 'var(--dark-surface)' }}
+        >
           {!isLightHero && (
             <>
               <ResilientImage
-                src={siteData.media.heroImage}
-                alt={siteName}
-                className="absolute inset-0 h-full w-full object-cover object-center"
+                src={activeFestivalTheme ? activeFestivalTheme.banner : siteData.media.heroImage}
+                alt={activeFestivalCopy ? activeFestivalCopy.headline : siteName}
+                className="absolute inset-0 h-full w-full object-cover object-center transition-opacity duration-500"
                 fallbackTitle={siteName}
                 loading="eager"
               />
               <div
                 aria-hidden="true"
-                className="absolute inset-0 bg-gradient-to-t from-[#061812]/94 via-[#071D16]/62 to-[#061812]/42"
+                className={`absolute inset-0 ${
+                  activeFestivalTheme
+                    ? activeFestivalTheme.scrimClass
+                    : 'bg-gradient-to-t from-[#061812]/94 via-[#071D16]/62 to-[#061812]/42'
+                }`}
               />
             </>
           )}
@@ -637,31 +676,48 @@ export function App() {
             <p
               dir="rtl"
               lang="ar"
-              className={`font-quran text-lg sm:text-2xl ${
-                isLightHero ? 'accent-text' : 'text-[#E3C98C]'
+              className={`font-quran ${
+                activeFestivalTheme
+                  ? 'text-2xl sm:text-4xl lg:text-5xl text-[#F7E7B8] leading-relaxed'
+                  : isLightHero
+                    ? 'text-lg sm:text-2xl accent-text'
+                    : 'text-lg sm:text-2xl text-[#E3C98C]'
               }`}
             >
-              {t.bismillah}
+              {activeFestivalTheme ? activeFestivalTheme.arabicCalligraphy : t.bismillah}
             </p>
+
+            {activeFestivalTheme && (
+              <div
+                aria-hidden="true"
+                className="festival-gold-rule mx-auto my-4 h-px w-40 sm:w-56 opacity-80"
+              />
+            )}
 
             <p
               className={`mt-3 sm:mt-4 text-[11px] sm:text-sm font-semibold uppercase tracking-[0.14em] sm:tracking-[0.16em] ${
-                isLightHero ? 'text-[#5E6862]' : 'text-[#D8BC79]'
+                isLightHero ? 'text-[#5E6862]' : 'text-[#E3C98C]'
               }`}
             >
-              {siteData.overrides.heroKicker || t.heroKicker}
+              {activeFestivalCopy
+                ? activeFestivalCopy.kicker
+                : siteData.overrides.heroKicker || t.heroKicker}
             </p>
 
             <h1 className="mx-auto mt-3 sm:mt-4 max-w-4xl font-display text-[clamp(1.75rem,5.6vw,4.1rem)] font-bold leading-[1.12] tracking-tight break-words">
-              {siteData.overrides.heroHeadline || t.heroHeadline}
+              {activeFestivalCopy
+                ? activeFestivalCopy.headline
+                : siteData.overrides.heroHeadline || t.heroHeadline}
             </h1>
 
             <p
               className={`mx-auto mt-4 sm:mt-6 max-w-2xl text-sm sm:text-lg leading-relaxed ${
-                isLightHero ? 'text-[#525C56]' : 'text-white/85'
+                isLightHero ? 'text-[#525C56]' : 'text-white/90'
               }`}
             >
-              {siteData.overrides.heroSubtitle || t.heroSubtitle}
+              {activeFestivalCopy
+                ? customFestivalNote || activeFestivalCopy.message
+                : siteData.overrides.heroSubtitle || t.heroSubtitle}
             </p>
 
             <div className="mt-7 sm:mt-9 flex flex-col sm:flex-row items-stretch sm:items-center justify-center gap-3 sm:gap-3.5 max-w-sm sm:max-w-none mx-auto">
@@ -692,9 +748,11 @@ export function App() {
           {/* Grounded Architectural Info Ribbon */}
           <div
             className={`relative z-10 border-t ${
-              isLightHero
-                ? 'border-[#E1E6E3] bg-[#F8FAF9]'
-                : 'border-white/15 bg-[#05140F]/85 backdrop-blur-md'
+              activeFestivalTheme
+                ? `${activeFestivalTheme.ribbonBgClass} backdrop-blur-md`
+                : isLightHero
+                  ? 'border-[#E1E6E3] bg-[#F8FAF9]'
+                  : 'border-white/15 bg-[#05140F]/85 backdrop-blur-md'
             }`}
           >
             <div className="mx-auto max-w-6xl px-4 sm:px-8 py-3.5 sm:py-4 grid grid-cols-2 lg:grid-cols-4 gap-x-4 gap-y-3 text-start">

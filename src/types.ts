@@ -102,6 +102,7 @@ export type DesignAccentPreset = 'emerald' | 'midnight' | 'slate' | 'bronze' | '
 export type DesignRadius = 'sharp' | 'balanced' | 'soft';
 export type DesignFont = 'grotesk' | 'editorial' | 'geometric';
 export type DesignHeroMode = 'dark' | 'light';
+export type FestivalMode = 'none' | 'ramadan' | 'eid_fitr' | 'eid_adha';
 
 export interface DesignConfig {
   accentPreset: DesignAccentPreset;
@@ -110,6 +111,8 @@ export interface DesignConfig {
   radius: DesignRadius;
   font: DesignFont;
   heroMode: DesignHeroMode;
+  festivalMode?: FestivalMode;
+  festivalNote?: string;
   showVersesSection: boolean;
   showEventsSection: boolean;
   showSchoolSection: boolean;

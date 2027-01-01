@@ -379,6 +379,8 @@ export function createInitialSiteData(): MosqueSiteData {
       radius: 'balanced',
       font: 'grotesk',
       heroMode: 'dark',
+      festivalMode: 'none',
+      festivalNote: '',
       showVersesSection: true,
       showEventsSection: true,
       showSchoolSection: true,
