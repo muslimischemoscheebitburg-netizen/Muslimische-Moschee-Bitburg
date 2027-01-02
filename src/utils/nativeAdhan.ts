@@ -53,6 +53,7 @@ interface BitburgerNativeBridge {
   openNotificationSettings?: () => boolean;
   openExactAlarmSettings?: () => boolean;
   openBatterySettings?: () => boolean;
+  openSoundSettings?: () => boolean;
   scheduleAlarm?: (
     id: number,
     triggerAtMillis: number,
@@ -63,6 +64,7 @@ interface BitburgerNativeBridge {
   ) => boolean;
   cancelAlarm?: (id: number) => void;
   cancelAlarmRange?: (startId: number, endId: number) => void;
+  stopAlarmSound?: () => void;
   showTestNotificationNow?: (
     title: string,
     body: string,
@@ -83,6 +85,8 @@ export interface NativeAlarmDiagnostics {
   notificationsEnabled: boolean | null;
   exactAlarmAllowed: boolean | null;
   batteryUnrestricted: boolean | null;
+  alarmVolume: number | null;
+  alarmMaxVolume: number | null;
 }
 
 interface CapacitorWindow extends Window {
@@ -182,6 +186,14 @@ export function hasNativeAlarmBridge(): boolean {
   return typeof getNativeBridge()?.scheduleAlarm === 'function';
 }
 
+export function stopNativeAlarmService(): void {
+  try {
+    getNativeBridge()?.stopAlarmSound?.();
+  } catch {
+    // ignore
+  }
+}
+
 export function getNativeAlarmDiagnostics(): NativeAlarmDiagnostics {
   const b = getNativeBridge();
   if (b?.scheduleAlarm && b.getDiagnosticsJson) {
@@ -192,6 +204,8 @@ export function getNativeAlarmDiagnostics(): NativeAlarmDiagnostics {
         notificationsEnabled: boolean;
         exactAlarmAllowed: boolean;
         batteryUnrestricted: boolean;
+        alarmVolume: number;
+        alarmMaxVolume: number;
       }>;
       return {
         mode: 'native-alarm',
@@ -203,6 +217,8 @@ export function getNativeAlarmDiagnostics(): NativeAlarmDiagnostics {
           typeof parsed.exactAlarmAllowed === 'boolean' ? parsed.exactAlarmAllowed : null,
         batteryUnrestricted:
           typeof parsed.batteryUnrestricted === 'boolean' ? parsed.batteryUnrestricted : null,
+        alarmVolume: typeof parsed.alarmVolume === 'number' ? parsed.alarmVolume : null,
+        alarmMaxVolume: typeof parsed.alarmMaxVolume === 'number' ? parsed.alarmMaxVolume : null,
       };
     } catch {
       return {
@@ -212,6 +228,8 @@ export function getNativeAlarmDiagnostics(): NativeAlarmDiagnostics {
         notificationsEnabled: null,
         exactAlarmAllowed: null,
         batteryUnrestricted: null,
+        alarmVolume: null,
+        alarmMaxVolume: null,
       };
     }
   }
@@ -223,6 +241,8 @@ export function getNativeAlarmDiagnostics(): NativeAlarmDiagnostics {
       notificationsEnabled: null,
       exactAlarmAllowed: null,
       batteryUnrestricted: null,
+      alarmVolume: null,
+      alarmMaxVolume: null,
     };
   }
   return {
@@ -232,15 +252,20 @@ export function getNativeAlarmDiagnostics(): NativeAlarmDiagnostics {
     notificationsEnabled: null,
     exactAlarmAllowed: null,
     batteryUnrestricted: null,
+    alarmVolume: null,
+    alarmMaxVolume: null,
   };
 }
 
-export function openAndroidPermissionSetting(kind: 'notifications' | 'exact' | 'battery'): boolean {
+export function openAndroidPermissionSetting(
+  kind: 'notifications' | 'exact' | 'battery' | 'sound'
+): boolean {
   try {
     const b = getNativeBridge();
     if (!b) return false;
     if (kind === 'notifications') return Boolean(b.openNotificationSettings?.());
     if (kind === 'exact') return Boolean(b.openExactAlarmSettings?.());
+    if (kind === 'sound') return Boolean(b.openSoundSettings?.());
     return Boolean(b.openBatterySettings?.());
   } catch {
     return false;

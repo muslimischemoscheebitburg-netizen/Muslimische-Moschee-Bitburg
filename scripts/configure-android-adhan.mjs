@@ -2,16 +2,17 @@
 // - Copies all 7 Adhan MP3s + Fajr Adhan + 45 male pre-reminder voice MP3s into res/raw/
 // - Creates a valid monochrome notification small icon drawable (res/drawable/ic_stat_mosque.xml)
 // - Copies launcher icon from public/pwa-512x512.png
-// - Adds exact alarm / notification / battery permissions and AdhanAlarmReceiver to AndroidManifest.xml
-// - Writes AdhanAlarmReceiver.java (direct AlarmManager.setAlarmClock -> NotificationManager, independent of WebView/Capacitor)
+// - Adds exact alarm / notification / battery / foreground service permissions + receiver + service to AndroidManifest.xml
+// - Writes AdhanPlaybackService.java (real MediaPlayer ForegroundService with USAGE_ALARM + Stop button + lock-screen wake)
+// - Writes AdhanAlarmReceiver.java (direct AlarmManager broadcast -> starts AdhanPlaybackService)
 // - Patches MainActivity.java with:
-//   * USAGE_ALARM NotificationChannels for all Adhans & spoken reminders
-//   * Native BitburgerNative JavascriptInterface for:
-//     - Direct AlarmManager scheduling/cancelling (bypasses Capacitor server.url bridge limits)
-//     - Real Android permission/battery diagnostics + 1-tap Settings shortcuts
-//     - Instant native test notification
+//   * USAGE_ALARM NotificationChannels + silent visual channel for ForegroundService
+//   * Native BitburgerNative JavascriptInterface (bridgeVersion 3):
+//     - Direct AlarmManager.setAlarmClock scheduling/cancelling
+//     - stopAlarmSound() to kill playing ForegroundService Adhan immediately
+//     - Real Android permission, battery & alarm-volume diagnostics + 1-tap Settings shortcuts
 //     - REAL PDF downloads (MediaStore.Downloads, online & offline)
-//     - Native MediaPlayer playback from res/raw/ (100% offline Adhan & spoken reminder preview)
+//     - Native MediaPlayer playback from res/raw/ (100% offline preview inside APK)
 //   * Android DownloadManager fallback DownloadListener & offline WebView cache fallback
 import fs from 'node:fs';
 import path from 'node:path';
@@ -83,7 +84,7 @@ if (fs.existsSync(iconSrc)) {
   console.log('Updated Android launcher icons from public/pwa-512x512.png');
 }
 
-// 3. Patch AndroidManifest.xml with exact alarm, notification, battery permissions & AdhanAlarmReceiver
+// 3. Patch AndroidManifest.xml with exact alarm, notification, battery, foreground service permissions & components
 const manifestPath = path.join(root, 'android', 'app', 'src', 'main', 'AndroidManifest.xml');
 let manifest = fs.readFileSync(manifestPath, 'utf8');
 const requiredPermissions = [
@@ -95,6 +96,8 @@ const requiredPermissions = [
   'android.permission.WAKE_LOCK',
   'android.permission.ACCESS_NETWORK_STATE',
   'android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS',
+  'android.permission.FOREGROUND_SERVICE',
+  'android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK',
 ];
 const missingTags = requiredPermissions
   .filter((perm) => !manifest.includes(perm))
@@ -104,21 +107,273 @@ if (missingTags.length > 0) {
   console.log(`Added ${missingTags.length} Android permissions to AndroidManifest.xml`);
 }
 
+let appComponents = '';
 if (!manifest.includes('AdhanAlarmReceiver')) {
-  const receiverXml = `        <receiver
+  appComponents += `        <receiver
             android:name=".AdhanAlarmReceiver"
             android:enabled="true"
             android:exported="false" />
 `;
-  manifest = manifest.replace('</application>', `${receiverXml}    </application>`);
-  console.log('Registered AdhanAlarmReceiver in AndroidManifest.xml');
+}
+if (!manifest.includes('AdhanPlaybackService')) {
+  appComponents += `        <service
+            android:name=".AdhanPlaybackService"
+            android:enabled="true"
+            android:exported="false"
+            android:foregroundServiceType="mediaPlayback" />
+`;
+}
+if (appComponents.length > 0) {
+  manifest = manifest.replace('</application>', `${appComponents}    </application>`);
+  console.log('Registered AdhanAlarmReceiver and AdhanPlaybackService in AndroidManifest.xml');
 }
 fs.writeFileSync(manifestPath, manifest, 'utf8');
 
-// 4. Write AdhanAlarmReceiver.java (direct native BroadcastReceiver for AlarmManager alarms)
+// 4. Write AdhanPlaybackService.java (real MediaPlayer ForegroundService with USAGE_ALARM + Stop button)
 const mainJavaDir = path.join(root, 'android', 'app', 'src', 'main', 'java', 'de', 'bitburgermoschee', 'app');
 fs.mkdirSync(mainJavaDir, { recursive: true });
 
+const serviceJavaContent = `package de.bitburgermoschee.app;
+
+import android.app.Notification;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.app.PendingIntent;
+import android.app.Service;
+import android.content.Context;
+import android.content.Intent;
+import android.content.pm.ServiceInfo;
+import android.media.AudioAttributes;
+import android.media.MediaPlayer;
+import android.net.Uri;
+import android.os.Build;
+import android.os.IBinder;
+import android.os.PowerManager;
+import android.os.VibrationEffect;
+import android.os.Vibrator;
+
+public class AdhanPlaybackService extends Service {
+    public static final String ACTION_START = "de.bitburgermoschee.app.ACTION_START_ADHAN";
+    public static final String ACTION_STOP = "de.bitburgermoschee.app.ACTION_STOP_ADHAN";
+    public static final String CHANNEL_VISUAL_ID = "adhan_alarm_visual_v2";
+    public static final int DEFAULT_NOTIF_ID = 9999;
+
+    private MediaPlayer mediaPlayer;
+    private PowerManager.WakeLock wakeLock;
+
+    @Override
+    public IBinder onBind(Intent intent) {
+        return null;
+    }
+
+    @Override
+    public int onStartCommand(Intent intent, int flags, int startId) {
+        if (intent == null || ACTION_STOP.equals(intent.getAction())) {
+            stopAndFinish();
+            return START_NOT_STICKY;
+        }
+
+        int notifId = intent.getIntExtra(AdhanAlarmReceiver.EXTRA_ID, DEFAULT_NOTIF_ID);
+        String title = intent.getStringExtra(AdhanAlarmReceiver.EXTRA_TITLE);
+        String body = intent.getStringExtra(AdhanAlarmReceiver.EXTRA_BODY);
+        String rawName = intent.getStringExtra(AdhanAlarmReceiver.EXTRA_RAW_NAME);
+        if (title == null || title.isEmpty()) title = "Bitburger Moschee";
+        if (body == null || body.isEmpty()) body = "Zeit für das Gebet.";
+
+        ensureVisualChannel();
+        Notification notification = buildAlarmNotification(notifId, title, body);
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                startForeground(notifId, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK);
+            } else {
+                startForeground(notifId, notification);
+            }
+        } catch (Exception e) {
+            NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
+            if (nm != null) nm.notify(notifId, notification);
+        }
+
+        acquireWakeLock();
+        vibrateBriefly();
+        startAlarmAudio(rawName);
+
+        return START_NOT_STICKY;
+    }
+
+    private void ensureVisualChannel() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return;
+        NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
+        if (nm == null) return;
+        if (nm.getNotificationChannel(CHANNEL_VISUAL_ID) != null) return;
+
+        NotificationChannel ch = new NotificationChannel(
+                CHANNEL_VISUAL_ID,
+                "Gebets-Alarm (Adhan & Stimme)",
+                NotificationManager.IMPORTANCE_HIGH
+        );
+        ch.setDescription("Aktiver Gebets-Alarm mit direkter Lautsprecher-Wiedergabe und Stopp-Taste");
+        ch.setSound(null, null); // Audio plays directly via MediaPlayer (USAGE_ALARM) for full-length reliability
+        ch.enableVibration(true);
+        ch.setLockscreenVisibility(Notification.VISIBILITY_PUBLIC);
+        nm.createNotificationChannel(ch);
+    }
+
+    private Notification buildAlarmNotification(int notifId, String title, String body) {
+        int piFlags = PendingIntent.FLAG_UPDATE_CURRENT;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            piFlags |= PendingIntent.FLAG_IMMUTABLE;
+        }
+
+        Intent openIntent = new Intent(this, MainActivity.class);
+        openIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+        PendingIntent contentIntent = PendingIntent.getActivity(this, notifId, openIntent, piFlags);
+
+        Intent stopIntent = new Intent(this, AdhanPlaybackService.class);
+        stopIntent.setAction(ACTION_STOP);
+        PendingIntent stopPendingIntent = PendingIntent.getService(this, notifId + 10000, stopIntent, piFlags);
+
+        Notification.Builder builder = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
+                ? new Notification.Builder(this, CHANNEL_VISUAL_ID)
+                : new Notification.Builder(this);
+
+        builder.setSmallIcon(R.drawable.ic_stat_mosque)
+                .setContentTitle(title)
+                .setContentText(body)
+                .setStyle(new Notification.BigTextStyle().bigText(body))
+                .setOngoing(false)
+                .setAutoCancel(true)
+                .setContentIntent(contentIntent)
+                .setDeleteIntent(stopPendingIntent)
+                .addAction(new Notification.Action.Builder(0, "Stopp / Aus", stopPendingIntent).build());
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+            builder.setColor(0xFF0D5C46)
+                    .setCategory(Notification.CATEGORY_ALARM)
+                    .setVisibility(Notification.VISIBILITY_PUBLIC);
+        }
+
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
+            builder.setPriority(Notification.PRIORITY_MAX);
+        }
+
+        return builder.build();
+    }
+
+    private void acquireWakeLock() {
+        releaseWakeLock();
+        try {
+            PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
+            if (pm != null) {
+                wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "BitburgerMoschee:AdhanPlayWake");
+                wakeLock.acquire(5 * 60 * 1000L);
+            }
+        } catch (Exception ignored) {
+        }
+    }
+
+    private void releaseWakeLock() {
+        try {
+            if (wakeLock != null && wakeLock.isHeld()) {
+                wakeLock.release();
+            }
+        } catch (Exception ignored) {
+        }
+        wakeLock = null;
+    }
+
+    private void vibrateBriefly() {
+        try {
+            Vibrator vib = (Vibrator) getSystemService(Context.VIBRATOR_SERVICE);
+            if (vib == null || !vib.hasVibrator()) return;
+            long[] pattern = {0, 400, 200, 400};
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                AudioAttributes attrs = new AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_ALARM)
+                        .build();
+                vib.vibrate(VibrationEffect.createWaveform(pattern, -1), attrs);
+            } else {
+                vib.vibrate(pattern, -1);
+            }
+        } catch (Exception ignored) {
+        }
+    }
+
+    private void startAlarmAudio(String rawName) {
+        stopPlayerOnly();
+        String cleanRaw = (rawName != null && rawName.matches("^[a-z0-9_]+$")) ? rawName : "adhan";
+        int resId = getResources().getIdentifier(cleanRaw, "raw", getPackageName());
+        if (resId == 0) {
+            resId = getResources().getIdentifier("adhan", "raw", getPackageName());
+        }
+        if (resId == 0) {
+            stopAndFinish();
+            return;
+        }
+
+        try {
+            Uri uri = Uri.parse("android.resource://" + getPackageName() + "/" + resId);
+            MediaPlayer mp = new MediaPlayer();
+            mp.setAudioAttributes(
+                    new AudioAttributes.Builder()
+                            .setUsage(AudioAttributes.USAGE_ALARM)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                            .build()
+            );
+            mp.setDataSource(this, uri);
+            mp.setLooping(false);
+            mp.setOnCompletionListener(player -> stopAndFinish());
+            mp.setOnErrorListener((player, what, extra) -> {
+                stopAndFinish();
+                return true;
+            });
+            mp.prepare();
+            mp.start();
+            mediaPlayer = mp;
+        } catch (Exception e) {
+            stopAndFinish();
+        }
+    }
+
+    private void stopPlayerOnly() {
+        if (mediaPlayer != null) {
+            try {
+                if (mediaPlayer.isPlaying()) mediaPlayer.stop();
+            } catch (Exception ignored) {
+            }
+            try {
+                mediaPlayer.release();
+            } catch (Exception ignored) {
+            }
+            mediaPlayer = null;
+        }
+    }
+
+    private void stopAndFinish() {
+        stopPlayerOnly();
+        releaseWakeLock();
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                stopForeground(STOP_FOREGROUND_REMOVE);
+            } else {
+                stopForeground(true);
+            }
+        } catch (Exception ignored) {
+        }
+        stopSelf();
+    }
+
+    @Override
+    public void onDestroy() {
+        stopPlayerOnly();
+        releaseWakeLock();
+        super.onDestroy();
+    }
+}
+`;
+fs.writeFileSync(path.join(mainJavaDir, 'AdhanPlaybackService.java'), serviceJavaContent, 'utf8');
+console.log('Created AdhanPlaybackService.java (full-length USAGE_ALARM MediaPlayer ForegroundService)');
+
+// 5. Write AdhanAlarmReceiver.java (direct native BroadcastReceiver -> launches AdhanPlaybackService)
 const receiverJavaContent = `package de.bitburgermoschee.app;
 
 import android.app.Notification;
@@ -128,8 +383,6 @@ import android.app.PendingIntent;
 import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
-import android.media.AudioAttributes;
-import android.net.Uri;
 import android.os.Build;
 import android.os.PowerManager;
 
@@ -162,7 +415,12 @@ public class AdhanAlarmReceiver extends BroadcastReceiver {
             if (title == null || title.isEmpty()) title = "Bitburger Moschee";
             if (body == null || body.isEmpty()) body = "Zeit für das Gebet.";
 
-            showNotification(context, notifId, title, body, channelId, rawName);
+            boolean isSilent = "adhan_silent".equals(channelId) || (rawName != null && rawName.isEmpty());
+            if (isSilent) {
+                showSilentNotification(context, notifId, title, body);
+            } else {
+                triggerAlarmService(context, notifId, title, body, rawName);
+            }
         } finally {
             try {
                 if (wakeLock != null && wakeLock.isHeld()) wakeLock.release();
@@ -171,50 +429,64 @@ public class AdhanAlarmReceiver extends BroadcastReceiver {
         }
     }
 
-    public static void showNotification(
+    public static void triggerAlarmService(
             Context context,
             int notifId,
             String title,
             String body,
-            String requestedChannelId,
             String rawName
+    ) {
+        Intent serviceIntent = new Intent(context, AdhanPlaybackService.class);
+        serviceIntent.setAction(AdhanPlaybackService.ACTION_START);
+        serviceIntent.putExtra(EXTRA_ID, notifId);
+        serviceIntent.putExtra(EXTRA_TITLE, title);
+        serviceIntent.putExtra(EXTRA_BODY, body);
+        serviceIntent.putExtra(EXTRA_RAW_NAME, (rawName != null && !rawName.isEmpty()) ? rawName : "adhan");
+
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                context.startForegroundService(serviceIntent);
+            } else {
+                context.startService(serviceIntent);
+            }
+        } catch (Exception e) {
+            // Fallback: still show visible notification if OS blocked foreground service start
+            showSilentNotification(context, notifId, title, body);
+        }
+    }
+
+    public static void stopAlarmService(Context context) {
+        try {
+            Intent stopIntent = new Intent(context, AdhanPlaybackService.class);
+            stopIntent.setAction(AdhanPlaybackService.ACTION_STOP);
+            context.startService(stopIntent);
+        } catch (Exception ignored) {
+            try {
+                context.stopService(new Intent(context, AdhanPlaybackService.class));
+            } catch (Exception ignored2) {
+            }
+        }
+    }
+
+    public static void showSilentNotification(
+            Context context,
+            int notifId,
+            String title,
+            String body
     ) {
         NotificationManager nm = (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
         if (nm == null) return;
 
-        String cleanRaw = (rawName != null && rawName.matches("^[a-z0-9_]+$")) ? rawName : "";
-        int rawResId = !cleanRaw.isEmpty()
-                ? context.getResources().getIdentifier(cleanRaw, "raw", context.getPackageName())
-                : 0;
-        boolean isSilent = "adhan_silent".equals(requestedChannelId);
-
-        String targetChannel = (requestedChannelId != null && !requestedChannelId.isEmpty())
-                ? requestedChannelId
-                : (isSilent ? "adhan_silent" : "adhan_standard");
-
+        String channelId = "adhan_silent";
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            if (nm.getNotificationChannel(targetChannel) == null) {
+            if (nm.getNotificationChannel(channelId) == null) {
                 NotificationChannel ch = new NotificationChannel(
-                        targetChannel,
-                        isSilent ? "Stille Gebets-Erinnerung" : "Gebets-Alarm (Bitburger Moschee)",
-                        isSilent ? NotificationManager.IMPORTANCE_DEFAULT : NotificationManager.IMPORTANCE_HIGH
+                        channelId,
+                        "Stille Gebets-Erinnerung",
+                        NotificationManager.IMPORTANCE_DEFAULT
                 );
-                if (isSilent) {
-                    ch.setSound(null, null);
-                    ch.enableVibration(false);
-                } else {
-                    ch.enableVibration(true);
-                    int soundId = rawResId != 0
-                            ? rawResId
-                            : context.getResources().getIdentifier("adhan", "raw", context.getPackageName());
-                    if (soundId != 0) {
-                        AudioAttributes attrs = new AudioAttributes.Builder()
-                                .setUsage(AudioAttributes.USAGE_ALARM)
-                                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                                .build();
-                        ch.setSound(Uri.parse("android.resource://" + context.getPackageName() + "/" + soundId), attrs);
-                    }
-                }
+                ch.setSound(null, null);
+                ch.enableVibration(false);
                 nm.createNotificationChannel(ch);
             }
         }
@@ -228,7 +500,7 @@ public class AdhanAlarmReceiver extends BroadcastReceiver {
         PendingIntent contentIntent = PendingIntent.getActivity(context, notifId, openIntent, piFlags);
 
         Notification.Builder builder = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
-                ? new Notification.Builder(context, targetChannel)
+                ? new Notification.Builder(context, channelId)
                 : new Notification.Builder(context);
 
         builder.setSmallIcon(R.drawable.ic_stat_mosque)
@@ -240,15 +512,8 @@ public class AdhanAlarmReceiver extends BroadcastReceiver {
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
             builder.setColor(0xFF0D5C46)
-                    .setCategory(isSilent ? Notification.CATEGORY_REMINDER : Notification.CATEGORY_ALARM)
+                    .setCategory(Notification.CATEGORY_REMINDER)
                     .setVisibility(Notification.VISIBILITY_PUBLIC);
-        }
-
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
-            builder.setPriority(isSilent ? Notification.PRIORITY_DEFAULT : Notification.PRIORITY_MAX);
-            if (!isSilent && rawResId != 0) {
-                builder.setSound(Uri.parse("android.resource://" + context.getPackageName() + "/" + rawResId));
-            }
         }
 
         nm.notify(notifId, builder.build());
@@ -256,14 +521,15 @@ public class AdhanAlarmReceiver extends BroadcastReceiver {
 }
 `;
 fs.writeFileSync(path.join(mainJavaDir, 'AdhanAlarmReceiver.java'), receiverJavaContent, 'utf8');
-console.log('Created AdhanAlarmReceiver.java (direct AlarmManager broadcast receiver)');
+console.log('Created AdhanAlarmReceiver.java (launches AdhanPlaybackService for loud USAGE_ALARM Adhan)');
 
-// 5. Patch MainActivity.java with Adhan channels, AlarmManager bridge, diagnostics, PDF bridge, and offline MediaPlayer
+// 6. Patch MainActivity.java with Adhan channels, AlarmManager bridge, alarm-volume diagnostics, PDF bridge, and offline MediaPlayer
 const mainJavaPath = path.join(mainJavaDir, 'MainActivity.java');
 const mainJavaContent = `package de.bitburgermoschee.app;
 
 import android.app.AlarmManager;
 import android.app.DownloadManager;
+import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationChannelGroup;
 import android.app.NotificationManager;
@@ -273,6 +539,7 @@ import android.content.ContentValues;
 import android.content.Context;
 import android.content.Intent;
 import android.media.AudioAttributes;
+import android.media.AudioManager;
 import android.media.MediaPlayer;
 import android.net.ConnectivityManager;
 import android.net.Network;
@@ -300,7 +567,7 @@ import java.io.OutputStream;
 import org.json.JSONObject;
 
 public class MainActivity extends BridgeActivity {
-    private static final int BRIDGE_VERSION = 2;
+    private static final int BRIDGE_VERSION = 3;
     private static final int REQ_POST_NOTIFICATIONS = 1001;
     private MediaPlayer activePlayer;
 
@@ -360,6 +627,19 @@ public class MainActivity extends BridgeActivity {
             return pm != null && pm.isIgnoringBatteryOptimizations(getPackageName());
         } catch (Exception e) {
             return true;
+        }
+    }
+
+    private int[] getAlarmVolumeInfo() {
+        try {
+            AudioManager am = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
+            if (am == null) return new int[]{-1, -1};
+            return new int[]{
+                    am.getStreamVolume(AudioManager.STREAM_ALARM),
+                    am.getStreamMaxVolume(AudioManager.STREAM_ALARM)
+            };
+        } catch (Exception e) {
+            return new int[]{-1, -1};
         }
     }
 
@@ -497,12 +777,15 @@ public class MainActivity extends BridgeActivity {
         @JavascriptInterface
         public String getDiagnosticsJson() {
             try {
+                int[] vol = getAlarmVolumeInfo();
                 JSONObject obj = new JSONObject();
                 obj.put("bridgeVersion", BRIDGE_VERSION);
                 obj.put("sdkInt", Build.VERSION.SDK_INT);
                 obj.put("notificationsEnabled", areAppNotificationsEnabled());
                 obj.put("exactAlarmAllowed", isExactAlarmAllowed());
                 obj.put("batteryUnrestricted", isBatteryOptimizationIgnored());
+                obj.put("alarmVolume", vol[0]);
+                obj.put("alarmMaxVolume", vol[1]);
                 return obj.toString();
             } catch (Exception e) {
                 return "{}";
@@ -591,6 +874,18 @@ public class MainActivity extends BridgeActivity {
         }
 
         @JavascriptInterface
+        public boolean openSoundSettings() {
+            try {
+                Intent intent = new Intent(Settings.ACTION_SOUND_SETTINGS);
+                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                startActivity(intent);
+                return true;
+            } catch (Exception e) {
+                return false;
+            }
+        }
+
+        @JavascriptInterface
         public boolean scheduleAlarm(int id, double triggerAtMillisDouble, String title, String body, String channelId, String rawName) {
             try {
                 long triggerAtMillis = (long) triggerAtMillisDouble;
@@ -662,16 +957,31 @@ public class MainActivity extends BridgeActivity {
         }
 
         @JavascriptInterface
+        public void stopAlarmSound() {
+            stopRawPlayer();
+            AdhanAlarmReceiver.stopAlarmService(MainActivity.this);
+        }
+
+        @JavascriptInterface
         public boolean showTestNotificationNow(String title, String body, String channelId, String rawName) {
             try {
-                AdhanAlarmReceiver.showNotification(
-                        MainActivity.this,
-                        9998,
-                        title != null ? title : "Test · Bitburger Moschee",
-                        body != null ? body : "Sofort-Test funktioniert.",
-                        channelId != null ? channelId : "adhan_standard",
-                        rawName != null ? rawName : "adhan"
-                );
+                boolean isSilent = "adhan_silent".equals(channelId) || (rawName != null && rawName.isEmpty());
+                if (isSilent) {
+                    AdhanAlarmReceiver.showSilentNotification(
+                            MainActivity.this,
+                            9998,
+                            title != null ? title : "Test · Bitburger Moschee",
+                            body != null ? body : "Sofort-Test funktioniert."
+                    );
+                } else {
+                    AdhanAlarmReceiver.triggerAlarmService(
+                            MainActivity.this,
+                            9998,
+                            title != null ? title : "Test · Bitburger Moschee",
+                            body != null ? body : "Sofort-Test funktioniert.",
+                            rawName != null ? rawName : "adhan"
+                    );
+                }
                 return true;
             } catch (Exception e) {
                 return false;
@@ -804,6 +1114,18 @@ public class MainActivity extends BridgeActivity {
         NotificationManager nm = getSystemService(NotificationManager.class);
         if (nm == null) return;
 
+        // Visual-only high-importance channel used by AdhanPlaybackService (audio plays via MediaPlayer USAGE_ALARM)
+        NotificationChannel visualAlarm = new NotificationChannel(
+                AdhanPlaybackService.CHANNEL_VISUAL_ID,
+                "Gebets-Alarm (Adhan & Stimme)",
+                NotificationManager.IMPORTANCE_HIGH
+        );
+        visualAlarm.setDescription("Aktiver Gebets-Alarm mit direkter Lautsprecher-Wiedergabe und Stopp-Taste");
+        visualAlarm.setSound(null, null);
+        visualAlarm.enableVibration(true);
+        visualAlarm.setLockscreenVisibility(Notification.VISIBILITY_PUBLIC);
+        nm.createNotificationChannel(visualAlarm);
+
         AudioAttributes alarmAudio = new AudioAttributes.Builder()
                 .setUsage(AudioAttributes.USAGE_ALARM)
                 .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
@@ -843,4 +1165,4 @@ public class MainActivity extends BridgeActivity {
 }
 `;
 fs.writeFileSync(mainJavaPath, mainJavaContent, 'utf8');
-console.log('Patched MainActivity.java with AlarmManager.setAlarmClock bridge, diagnostics, Adhan channels, offline MediaPlayer, and MediaStore PDF bridge');
+console.log('Patched MainActivity.java (bridgeVersion 3) with AdhanPlaybackService, alarm-volume diagnostics, and full audio controls');

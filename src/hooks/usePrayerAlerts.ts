@@ -730,7 +730,7 @@ export function usePrayerAlerts(lang: Lang, onNotify: (msg: string) => void) {
   }, [isPlaying, nextPrayer.label, settings.adhanVoice, t, onNotify, refreshDiagnostics]);
 
   const openAndroidSetting = useCallback(
-    (kind: 'notifications' | 'exact' | 'battery') => {
+    (kind: 'notifications' | 'exact' | 'battery' | 'sound') => {
       openAndroidPermissionSetting(kind);
     },
     []

@@ -1,5 +1,5 @@
 import { deleteBinaryFile, getBinaryFile, saveBinaryFile } from './storage';
-import { playNativeRawAudio, stopNativeRawAudio } from './nativeAdhan';
+import { playNativeRawAudio, stopNativeAlarmService, stopNativeRawAudio } from './nativeAdhan';
 
 export const CUSTOM_ADHAN_KEY = 'bitburger_moschee_custom_adhan_mp3';
 
@@ -144,6 +144,7 @@ export function stopAdhanAudio(): void {
     activeAudioCtx = null;
   }
   stopNativeRawAudio();
+  stopNativeAlarmService();
   setPlaying(false);
 }
 
