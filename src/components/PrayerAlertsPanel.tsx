@@ -1,5 +1,5 @@
-import React, { useRef, useState } from 'react';
-import { Bell, BellOff, Check, MessageSquare, Music, Play, ShieldCheck, Square, Trash2, Upload, Volume2, VolumeX } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
+import { Bell, BellOff, Check, Clock, MessageSquare, Music, Play, ShieldCheck, Square, Trash2, Upload, Volume2, VolumeX } from 'lucide-react';
 import { UI_TEXT } from '../i18n/translations';
 import { Lang } from '../types';
 import { PrayerAlertSettings, PrayerKey, PreReminderMode } from '../hooks/usePrayerAlerts';
@@ -17,6 +17,8 @@ interface PrayerAlertsPanelProps {
   isPlaying: boolean;
   playingVoiceId?: AdhanVoiceId | null;
   customFileName: string | null;
+  testAlarmAt?: number | null;
+  testAlarmFallbackUsed?: boolean;
   onToggleMaster: () => void;
   onTogglePrayer: (key: PrayerKey) => void;
   onChangeLead: (mins: 0 | 5 | 10 | 15) => void;
@@ -27,6 +29,7 @@ interface PrayerAlertsPanelProps {
   onPreviewVoice: (voiceId: AdhanVoiceId) => void;
   onTestPre: () => void;
   onTestAdhan: () => void;
+  onTestAlarmIn1Min?: () => void;
   onStopAudio: () => void;
   onUploadAudio: (file: File) => void;
   onRemoveAudio: () => void;
@@ -44,6 +47,8 @@ export const PrayerAlertsPanel: React.FC<PrayerAlertsPanelProps> = ({
   isPlaying,
   playingVoiceId,
   customFileName,
+  testAlarmAt,
+  testAlarmFallbackUsed,
   onToggleMaster,
   onTogglePrayer,
   onChangeLead,
@@ -54,12 +59,38 @@ export const PrayerAlertsPanel: React.FC<PrayerAlertsPanelProps> = ({
   onPreviewVoice,
   onTestPre,
   onTestAdhan,
+  onTestAlarmIn1Min,
   onStopAudio,
   onUploadAudio,
   onRemoveAudio,
 }) => {
   const t = UI_TEXT[lang];
   const fileRef = useRef<HTMLInputElement>(null);
+  const [secsRemaining, setSecsRemaining] = useState(0);
+
+  useEffect(() => {
+    if (!testAlarmAt) {
+      setSecsRemaining(0);
+      return;
+    }
+    const update = () => {
+      const rem = Math.max(0, Math.ceil((testAlarmAt - Date.now()) / 1000));
+      setSecsRemaining(rem);
+    };
+    update();
+    const id = window.setInterval(update, 1000);
+    return () => window.clearInterval(id);
+  }, [testAlarmAt]);
+
+  const testTargetClock = testAlarmAt
+    ? new Intl.DateTimeFormat('de-DE', {
+        timeZone: 'Europe/Berlin',
+        hour: '2-digit',
+        minute: '2-digit',
+        second: '2-digit',
+        hour12: false,
+      }).format(new Date(testAlarmAt))
+    : '';
 
   const hoursLeft = Math.floor(nextPrayer.minsLeft / 60);
   const minsRem = nextPrayer.minsLeft % 60;
@@ -366,6 +397,23 @@ export const PrayerAlertsPanel: React.FC<PrayerAlertsPanelProps> = ({
               </>
             )}
           </button>
+          {onTestAlarmIn1Min && (
+            <button
+              type="button"
+              onClick={onTestAlarmIn1Min}
+              className={`inline-flex min-h-[40px] items-center gap-1.5 px-3.5 py-2 text-xs font-medium cursor-pointer ${
+                secsRemaining > 0
+                  ? 'accent-bg-soft border border-[var(--accent)] accent-text'
+                  : 'btn-outline-modern'
+              }`}
+              style={secsRemaining > 0 ? { borderRadius: 'var(--radius-btn)' } : undefined}
+            >
+              <Clock className="h-3.5 w-3.5 shrink-0" />
+              {secsRemaining > 0
+                ? t.alertTestIn1MinActive.replace('{secs}', String(secsRemaining))
+                : t.alertTestIn1MinBtn}
+            </button>
+          )}
         </div>
 
         <div className="flex flex-wrap items-center gap-2 text-xs">
@@ -405,6 +453,18 @@ export const PrayerAlertsPanel: React.FC<PrayerAlertsPanelProps> = ({
           )}
         </div>
       </div>
+
+      {secsRemaining > 0 && testTargetClock && (
+        <div className="rounded-lg bg-[#EAF4EF] border border-[#BFD9CD] px-3.5 py-2.5 text-xs text-[#0D5B42] font-medium">
+          {t.alertTestIn1MinHint.replace('{time}', testTargetClock)}
+        </div>
+      )}
+
+      {testAlarmFallbackUsed && (
+        <div className="rounded-lg bg-amber-50 border border-amber-200 px-3.5 py-2.5 text-xs text-amber-900">
+          {t.alertTestIn1MinFallback}
+        </div>
+      )}
 
       <p className="text-[11px] leading-relaxed text-[#67716B]">{t.alertFootnote}</p>
     </div>

@@ -29,6 +29,7 @@ import {
   checkNativeNotificationPermission,
   isNativeAndroidApp,
   requestNativeNotificationPermission,
+  scheduleNativeTestAdhanAlarm,
   syncNativeAndroidPrayerAlarms,
 } from '../utils/nativeAdhan';
 
@@ -265,7 +266,18 @@ export function usePrayerAlerts(lang: Lang, onNotify: (msg: string) => void) {
   const [pushEndpoint, setPushEndpoint] = useState<string | null>(null);
   const [customFileName, setCustomFileName] = useState<string | null>(() => getCustomAdhanFileName());
   const [nowTick, setNowTick] = useState(() => Date.now());
+  const [testAlarmAt, setTestAlarmAt] = useState<number | null>(null);
+  const [testAlarmFallbackUsed, setTestAlarmFallbackUsed] = useState(false);
   const lastToggleAtRef = useRef<number>(0);
+  const testTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (testTimerRef.current !== null) {
+        window.clearTimeout(testTimerRef.current);
+      }
+    };
+  }, []);
 
   const nativeAndroid = typeof window !== 'undefined' && isNativeAndroidApp();
   const notificationsSupported =
@@ -682,6 +694,64 @@ export function usePrayerAlerts(lang: Lang, onNotify: (msg: string) => void) {
     await playAdhanAudio(undefined, settings.adhanVoice);
   }, [isPlaying, nextPrayer.label, settings.adhanVoice, t, onNotify]);
 
+  const triggerTestAlarmIn1Min = useCallback(async () => {
+    const delaySeconds = 60;
+    const formatClock = (date: Date) => {
+      try {
+        return new Intl.DateTimeFormat('de-DE', {
+          timeZone: 'Europe/Berlin',
+          hour: '2-digit',
+          minute: '2-digit',
+          second: '2-digit',
+          hour12: false,
+        }).format(date);
+      } catch {
+        return formatBerlinHHMM(date);
+      }
+    };
+
+    if (nativeAndroid) {
+      const res = await scheduleNativeTestAdhanAlarm(delaySeconds, { ...settings, playSound: true }, lang);
+      if (res.status === 'denied') {
+        setPermission('denied');
+        onNotify(t.alertToastPermissionDenied);
+        return;
+      }
+      if (res.status === 'scheduled') {
+        setPermission('granted');
+        setTestAlarmAt(res.fireAt.getTime());
+        setTestAlarmFallbackUsed(res.usedFallbackChannel);
+        onNotify(t.alertTestIn1MinScheduled.replace('{time}', formatClock(res.fireAt)));
+        if (testTimerRef.current !== null) window.clearTimeout(testTimerRef.current);
+        testTimerRef.current = window.setTimeout(() => {
+          setTestAlarmAt(null);
+        }, (delaySeconds + 5) * 1000);
+        return;
+      }
+    }
+
+    // Web / PWA fallback (requests permission if needed, fires notification + Adhan in 60s)
+    if (notificationsSupported && Notification.permission === 'default') {
+      try {
+        const perm = await Notification.requestPermission();
+        setPermission(perm);
+      } catch {
+        // continue with in-app toast & audio
+      }
+    }
+    const fireAt = new Date(Date.now() + delaySeconds * 1000);
+    setTestAlarmFallbackUsed(false);
+    setTestAlarmAt(fireAt.getTime());
+    onNotify(t.alertTestIn1MinScheduled.replace('{time}', formatClock(fireAt)));
+    if (testTimerRef.current !== null) window.clearTimeout(testTimerRef.current);
+    testTimerRef.current = window.setTimeout(() => {
+      setTestAlarmAt(null);
+      onNotify(t.alertTestIn1MinBody);
+      void showBrowserNotification(t.alertTestIn1MinTitle, t.alertTestIn1MinBody, 'prayer-test-1min');
+      void playAdhanAudio(undefined, settings.adhanVoice);
+    }, delaySeconds * 1000);
+  }, [nativeAndroid, notificationsSupported, settings, lang, onNotify, t]);
+
   const uploadCustomAdhan = useCallback(
     async (file: File) => {
       if (!file.type.startsWith('audio/') && !/\.(mp3|m4a|wav|ogg)$/i.test(file.name)) {
@@ -773,7 +843,7 @@ export function usePrayerAlerts(lang: Lang, onNotify: (msg: string) => void) {
       window.clearInterval(timer);
       document.removeEventListener('visibilitychange', onVis);
     };
-  }, [settings, t, onNotify, pushActive]);
+  }, [settings, lang, t, onNotify, pushActive]);
 
   return {
     settings,
@@ -787,6 +857,8 @@ export function usePrayerAlerts(lang: Lang, onNotify: (msg: string) => void) {
     isPlaying,
     playingVoiceId,
     customFileName,
+    testAlarmAt,
+    testAlarmFallbackUsed,
     stopAudio,
     requestPermissionAndEnable,
     acceptConsent,
@@ -800,6 +872,7 @@ export function usePrayerAlerts(lang: Lang, onNotify: (msg: string) => void) {
     previewAdhanVoice,
     triggerTestPreAlert,
     triggerTestAdhan,
+    triggerTestAlarmIn1Min,
     uploadCustomAdhan,
     clearCustomAdhan,
   };

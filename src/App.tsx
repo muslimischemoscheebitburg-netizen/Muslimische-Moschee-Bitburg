@@ -818,6 +818,8 @@ export function App() {
               isPlaying={prayerAlerts.isPlaying}
               playingVoiceId={prayerAlerts.playingVoiceId}
               customFileName={prayerAlerts.customFileName}
+              testAlarmAt={prayerAlerts.testAlarmAt}
+              testAlarmFallbackUsed={prayerAlerts.testAlarmFallbackUsed}
               onToggleMaster={prayerAlerts.requestPermissionAndEnable}
               onTogglePrayer={prayerAlerts.togglePrayer}
               onChangeLead={prayerAlerts.setLeadMinutes}
@@ -828,6 +830,7 @@ export function App() {
               onPreviewVoice={prayerAlerts.previewAdhanVoice}
               onTestPre={prayerAlerts.triggerTestPreAlert}
               onTestAdhan={prayerAlerts.triggerTestAdhan}
+              onTestAlarmIn1Min={prayerAlerts.triggerTestAlarmIn1Min}
               onStopAudio={prayerAlerts.stopAudio}
               onUploadAudio={prayerAlerts.uploadCustomAdhan}
               onRemoveAudio={prayerAlerts.clearCustomAdhan}
