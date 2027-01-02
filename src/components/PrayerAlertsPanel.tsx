@@ -4,6 +4,7 @@ import { UI_TEXT } from '../i18n/translations';
 import { Lang } from '../types';
 import { PrayerAlertSettings, PrayerKey, PreReminderMode } from '../hooks/usePrayerAlerts';
 import { ADHAN_VOICES, AdhanVoiceId } from '../utils/adhanAudio';
+import { NativeAlarmDiagnostics } from '../utils/nativeAdhan';
 
 interface PrayerAlertsPanelProps {
   lang: Lang;
@@ -18,7 +19,9 @@ interface PrayerAlertsPanelProps {
   playingVoiceId?: AdhanVoiceId | null;
   customFileName: string | null;
   testAlarmAt?: number | null;
+  testAlarmMode?: 'native-alarm' | 'capacitor' | 'web' | null;
   testAlarmFallbackUsed?: boolean;
+  alarmDiagnostics?: NativeAlarmDiagnostics;
   onToggleMaster: () => void;
   onTogglePrayer: (key: PrayerKey) => void;
   onChangeLead: (mins: 0 | 5 | 10 | 15) => void;
@@ -30,6 +33,7 @@ interface PrayerAlertsPanelProps {
   onTestPre: () => void;
   onTestAdhan: () => void;
   onTestAlarmIn1Min?: () => void;
+  onOpenAndroidSetting?: (kind: 'notifications' | 'exact' | 'battery') => void;
   onStopAudio: () => void;
   onUploadAudio: (file: File) => void;
   onRemoveAudio: () => void;
@@ -48,7 +52,9 @@ export const PrayerAlertsPanel: React.FC<PrayerAlertsPanelProps> = ({
   playingVoiceId,
   customFileName,
   testAlarmAt,
+  testAlarmMode,
   testAlarmFallbackUsed,
+  alarmDiagnostics,
   onToggleMaster,
   onTogglePrayer,
   onChangeLead,
@@ -60,6 +66,7 @@ export const PrayerAlertsPanel: React.FC<PrayerAlertsPanelProps> = ({
   onTestPre,
   onTestAdhan,
   onTestAlarmIn1Min,
+  onOpenAndroidSetting,
   onStopAudio,
   onUploadAudio,
   onRemoveAudio,
@@ -455,8 +462,76 @@ export const PrayerAlertsPanel: React.FC<PrayerAlertsPanelProps> = ({
       </div>
 
       {secsRemaining > 0 && testTargetClock && (
-        <div className="rounded-lg bg-[#EAF4EF] border border-[#BFD9CD] px-3.5 py-2.5 text-xs text-[#0D5B42] font-medium">
-          {t.alertTestIn1MinHint.replace('{time}', testTargetClock)}
+        <div
+          className={`rounded-lg border px-3.5 py-2.5 text-xs font-medium ${
+            testAlarmMode === 'web'
+              ? 'bg-amber-50 border-amber-200 text-amber-900'
+              : 'bg-[#EAF4EF] border-[#BFD9CD] text-[#0D5B42]'
+          }`}
+        >
+          {(testAlarmMode === 'web' ? t.alertTestIn1MinHintWeb : t.alertTestIn1MinHint).replace(
+            '{time}',
+            testTargetClock
+          )}
+        </div>
+      )}
+
+      {alarmDiagnostics?.mode === 'native-alarm' && (
+        <div className="space-y-2">
+          {alarmDiagnostics.notificationsEnabled === true &&
+            alarmDiagnostics.exactAlarmAllowed !== false &&
+            alarmDiagnostics.batteryUnrestricted !== false && (
+              <div className="rounded-lg bg-[#EAF4EF] border border-[#BFD9CD] px-3.5 py-2 text-xs text-[#0D5B42] font-medium">
+                {t.alertDiagReady}
+              </div>
+            )}
+
+          {(alarmDiagnostics.notificationsEnabled === false ||
+            alarmDiagnostics.exactAlarmAllowed === false ||
+            alarmDiagnostics.batteryUnrestricted === false) && (
+            <div className="rounded-lg bg-amber-50 border border-amber-200 px-3.5 py-2.5 text-xs text-amber-900 space-y-2">
+              {alarmDiagnostics.notificationsEnabled === false && <p>{t.alertDiagNotifOff}</p>}
+              {alarmDiagnostics.exactAlarmAllowed === false && <p>{t.alertDiagExactOff}</p>}
+              {alarmDiagnostics.batteryUnrestricted === false && <p>{t.alertDiagBatteryOn}</p>}
+              {onOpenAndroidSetting && (
+                <div className="flex flex-wrap gap-2 pt-0.5">
+                  {alarmDiagnostics.notificationsEnabled === false && (
+                    <button
+                      type="button"
+                      onClick={() => onOpenAndroidSetting('notifications')}
+                      className="rounded-lg bg-amber-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-amber-950 cursor-pointer"
+                    >
+                      {t.alertDiagOpenNotifBtn}
+                    </button>
+                  )}
+                  {alarmDiagnostics.exactAlarmAllowed === false && (
+                    <button
+                      type="button"
+                      onClick={() => onOpenAndroidSetting('exact')}
+                      className="rounded-lg bg-amber-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-amber-950 cursor-pointer"
+                    >
+                      {t.alertDiagOpenExactBtn}
+                    </button>
+                  )}
+                  {alarmDiagnostics.batteryUnrestricted === false && (
+                    <button
+                      type="button"
+                      onClick={() => onOpenAndroidSetting('battery')}
+                      className="rounded-lg border border-amber-400 bg-white px-3 py-1.5 text-xs font-semibold text-amber-900 hover:bg-amber-100 cursor-pointer"
+                    >
+                      {t.alertDiagOpenBatteryBtn}
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      )}
+
+      {alarmDiagnostics?.mode === 'capacitor' && (
+        <div className="rounded-lg bg-amber-50 border border-amber-200 px-3.5 py-2.5 text-xs text-amber-900">
+          {t.alertDiagLegacyApk}
         </div>
       )}
 

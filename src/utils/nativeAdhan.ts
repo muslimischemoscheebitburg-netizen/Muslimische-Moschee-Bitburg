@@ -43,13 +43,46 @@ interface CapacitorLocalNotificationsPlugin {
 }
 
 const TEST_ALARM_NOTIFICATION_ID = 9999;
+const PRAYER_ALARM_START_ID = 1001;
+const PRAYER_ALARM_END_ID = 1200;
 
 interface BitburgerNativeBridge {
+  getBridgeVersion?: () => number;
+  getDiagnosticsJson?: () => string;
+  requestNotificationPermission?: () => boolean;
+  openNotificationSettings?: () => boolean;
+  openExactAlarmSettings?: () => boolean;
+  openBatterySettings?: () => boolean;
+  scheduleAlarm?: (
+    id: number,
+    triggerAtMillis: number,
+    title: string,
+    body: string,
+    channelId: string,
+    rawName: string
+  ) => boolean;
+  cancelAlarm?: (id: number) => void;
+  cancelAlarmRange?: (startId: number, endId: number) => void;
+  showTestNotificationNow?: (
+    title: string,
+    body: string,
+    channelId: string,
+    rawName: string
+  ) => boolean;
   saveBase64ToDownloads?: (base64Data: string, mimeType: string, fileName: string) => boolean;
   saveBundledAssetToDownloads?: (assetPath: string, fileName: string) => boolean;
   playRawAudio?: (rawName: string) => boolean;
   stopRawAudio?: () => void;
   isOffline?: () => boolean;
+}
+
+export interface NativeAlarmDiagnostics {
+  mode: 'native-alarm' | 'capacitor' | 'web';
+  bridgeVersion: number;
+  sdkInt: number | null;
+  notificationsEnabled: boolean | null;
+  exactAlarmAllowed: boolean | null;
+  batteryUnrestricted: boolean | null;
 }
 
 interface CapacitorWindow extends Window {
@@ -145,7 +178,105 @@ export function stopNativeRawAudio(): void {
   }
 }
 
+export function hasNativeAlarmBridge(): boolean {
+  return typeof getNativeBridge()?.scheduleAlarm === 'function';
+}
+
+export function getNativeAlarmDiagnostics(): NativeAlarmDiagnostics {
+  const b = getNativeBridge();
+  if (b?.scheduleAlarm && b.getDiagnosticsJson) {
+    try {
+      const parsed = JSON.parse(b.getDiagnosticsJson()) as Partial<{
+        bridgeVersion: number;
+        sdkInt: number;
+        notificationsEnabled: boolean;
+        exactAlarmAllowed: boolean;
+        batteryUnrestricted: boolean;
+      }>;
+      return {
+        mode: 'native-alarm',
+        bridgeVersion: typeof parsed.bridgeVersion === 'number' ? parsed.bridgeVersion : 2,
+        sdkInt: typeof parsed.sdkInt === 'number' ? parsed.sdkInt : null,
+        notificationsEnabled:
+          typeof parsed.notificationsEnabled === 'boolean' ? parsed.notificationsEnabled : null,
+        exactAlarmAllowed:
+          typeof parsed.exactAlarmAllowed === 'boolean' ? parsed.exactAlarmAllowed : null,
+        batteryUnrestricted:
+          typeof parsed.batteryUnrestricted === 'boolean' ? parsed.batteryUnrestricted : null,
+      };
+    } catch {
+      return {
+        mode: 'native-alarm',
+        bridgeVersion: b.getBridgeVersion?.() ?? 2,
+        sdkInt: null,
+        notificationsEnabled: null,
+        exactAlarmAllowed: null,
+        batteryUnrestricted: null,
+      };
+    }
+  }
+  if (getPlugin()) {
+    return {
+      mode: 'capacitor',
+      bridgeVersion: b?.getBridgeVersion?.() ?? 1,
+      sdkInt: null,
+      notificationsEnabled: null,
+      exactAlarmAllowed: null,
+      batteryUnrestricted: null,
+    };
+  }
+  return {
+    mode: 'web',
+    bridgeVersion: 0,
+    sdkInt: null,
+    notificationsEnabled: null,
+    exactAlarmAllowed: null,
+    batteryUnrestricted: null,
+  };
+}
+
+export function openAndroidPermissionSetting(kind: 'notifications' | 'exact' | 'battery'): boolean {
+  try {
+    const b = getNativeBridge();
+    if (!b) return false;
+    if (kind === 'notifications') return Boolean(b.openNotificationSettings?.());
+    if (kind === 'exact') return Boolean(b.openExactAlarmSettings?.());
+    return Boolean(b.openBatterySettings?.());
+  } catch {
+    return false;
+  }
+}
+
+export function showInstantNativeNotification(
+  title: string,
+  body: string,
+  channelId: string,
+  rawName: string
+): boolean {
+  try {
+    const b = getNativeBridge();
+    if (!b?.showTestNotificationNow) return false;
+    return Boolean(b.showTestNotificationNow(title, body, channelId, rawName));
+  } catch {
+    return false;
+  }
+}
+
 export async function requestNativeNotificationPermission(): Promise<boolean> {
+  const b = getNativeBridge();
+  if (b?.requestNotificationPermission) {
+    try {
+      const currentlyEnabled = Boolean(b.requestNotificationPermission());
+      const plugin = getPlugin();
+      if (plugin) {
+        const status = await plugin.requestPermissions();
+        return status.display === 'granted' || currentlyEnabled;
+      }
+      return currentlyEnabled;
+    } catch {
+      // fall through
+    }
+  }
   const plugin = getPlugin();
   if (!plugin) return false;
   try {
@@ -157,6 +288,12 @@ export async function requestNativeNotificationPermission(): Promise<boolean> {
 }
 
 export async function checkNativeNotificationPermission(): Promise<NotificationPermission> {
+  const b = getNativeBridge();
+  if (b?.getDiagnosticsJson) {
+    const diag = getNativeAlarmDiagnostics();
+    if (diag.notificationsEnabled === true) return 'granted';
+    if (diag.notificationsEnabled === false) return 'denied';
+  }
   const plugin = getPlugin();
   if (!plugin) return 'denied';
   try {
@@ -250,15 +387,87 @@ function resolveChannelAndSound(
 }
 
 /**
- * Schedules real native Android exact alarms (with custom Saad Al-Ghamdi / Fajr Adhan
- * NotificationChannels) for the next 10 days so Adhan plays even when the app is closed.
- * Automatically falls back to an existing channel on older APKs so Android never drops
- * notifications silently.
+ * Schedules real native Android exact alarms for the next 10 days so Adhan plays even when
+ * the app is closed or the screen is locked.
+ * 1) Prefers direct BitburgerNative.scheduleAlarm (AlarmManager.setAlarmClock -> AdhanAlarmReceiver)
+ * 2) Falls back to Capacitor LocalNotifications with channel existence check on older APKs
  */
 export async function syncNativeAndroidPrayerAlarms(
   settings: NativeScheduleSettings,
   lang: Lang
 ): Promise<boolean> {
+  const bridge = getNativeBridge();
+  if (bridge?.scheduleAlarm) {
+    try {
+      bridge.cancelAlarmRange?.(PRAYER_ALARM_START_ID, PRAYER_ALARM_END_ID);
+      if (!settings.enabled) return true;
+
+      const t = UI_TEXT[lang];
+      const now = Date.now() + 5000;
+      let nextId = PRAYER_ALARM_START_ID;
+      let scheduledAny = false;
+
+      for (let dayOffset = 0; dayOffset < DAYS_AHEAD; dayOffset++) {
+        const targetDay = new Date(Date.now() + dayOffset * 24 * 60 * 60 * 1000);
+        const prayerDates = getPrayerDatesForDay(targetDay);
+
+        for (const key of PRAYER_KEYS) {
+          if (!settings.prayers[key]) continue;
+          const prayerAt = prayerDates[key];
+          const prayerLabel = t.prayerNames[key];
+
+          const preMode =
+            settings.preReminderMode ??
+            (settings.leadMinutes === 0 ? 'off' : settings.playSound ? 'voice' : 'text');
+          if (preMode !== 'off' && settings.leadMinutes !== 0) {
+            const preAt = new Date(prayerAt.getTime() - settings.leadMinutes * 60 * 1000);
+            if (preAt.getTime() > now && nextId <= PRAYER_ALARM_END_ID) {
+              const voiceRawName = getPreReminderRawName(lang, key, settings.leadMinutes);
+              const ok = bridge.scheduleAlarm(
+                nextId++,
+                preAt.getTime(),
+                t.alertPreTitle.replace('{prayer}', prayerLabel),
+                t.alertPreBody
+                  .replace('{prayer}', prayerLabel)
+                  .replace('{mins}', String(settings.leadMinutes)),
+                preMode === 'voice' ? voiceRawName : 'adhan_silent',
+                preMode === 'voice' ? voiceRawName : ''
+              );
+              if (ok) scheduledAny = true;
+            }
+          }
+
+          if (settings.notifyAtExact && prayerAt.getTime() > now && nextId <= PRAYER_ALARM_END_ID) {
+            const isFajr = key === 'fajr';
+            const chosenVoice = getAdhanVoiceOption(settings.adhanVoice);
+            const useSpecialFajr = isFajr && chosenVoice.id === 'saad';
+            const rawName = useSpecialFajr
+              ? 'adhan_fajr'
+              : chosenVoice.androidSound.replace(/\.mp3$/i, '');
+            const channelId = settings.playSound
+              ? useSpecialFajr
+                ? 'adhan_fajr'
+                : chosenVoice.androidChannelId
+              : 'adhan_silent';
+            const ok = bridge.scheduleAlarm(
+              nextId++,
+              prayerAt.getTime(),
+              t.alertExactTitle.replace('{prayer}', prayerLabel),
+              t.alertExactBody.replace('{prayer}', prayerLabel),
+              channelId,
+              settings.playSound ? rawName : ''
+            );
+            if (ok) scheduledAny = true;
+          }
+        }
+      }
+
+      return scheduledAny || getNativeAlarmDiagnostics().notificationsEnabled !== false;
+    } catch {
+      return false;
+    }
+  }
+
   const plugin = getPlugin();
   if (!plugin) return false;
 
@@ -280,7 +489,7 @@ export async function syncNativeAndroidPrayerAlarms(
     const t = UI_TEXT[lang];
     const now = Date.now() + 5000;
     const notifications: CapacitorLocalNotification[] = [];
-    let nextId = 1001;
+    let nextId = PRAYER_ALARM_START_ID;
 
     for (let dayOffset = 0; dayOffset < DAYS_AHEAD; dayOffset++) {
       const targetDay = new Date(Date.now() + dayOffset * 24 * 60 * 60 * 1000);
@@ -372,6 +581,7 @@ export async function syncNativeAndroidPrayerAlarms(
 
 export interface NativeTestAlarmResult {
   status: 'scheduled' | 'denied' | 'unavailable';
+  mode: 'native-alarm' | 'capacitor' | 'web';
   usedFallbackChannel: boolean;
   fireAt: Date;
 }
@@ -386,9 +596,53 @@ export async function scheduleNativeTestAdhanAlarm(
   lang: Lang
 ): Promise<NativeTestAlarmResult> {
   const fireAt = new Date(Date.now() + delaySeconds * 1000);
+  const t = UI_TEXT[lang];
+  const chosenVoice = getAdhanVoiceOption(settings.adhanVoice);
+  const rawName = chosenVoice.androidSound.replace(/\.mp3$/i, '');
+
+  // 1. Prefer direct native AlarmManager.setAlarmClock bridge (never depends on Capacitor JS injection)
+  const bridge = getNativeBridge();
+  if (bridge?.scheduleAlarm) {
+    const diag = getNativeAlarmDiagnostics();
+    if (diag.notificationsEnabled === false) {
+      bridge.requestNotificationPermission?.();
+      return {
+        status: 'denied',
+        mode: 'native-alarm',
+        usedFallbackChannel: false,
+        fireAt,
+      };
+    }
+
+    bridge.cancelAlarm?.(TEST_ALARM_NOTIFICATION_ID);
+    const ok = bridge.scheduleAlarm(
+      TEST_ALARM_NOTIFICATION_ID,
+      fireAt.getTime(),
+      t.alertTestIn1MinTitle,
+      t.alertTestIn1MinBody,
+      settings.playSound ? chosenVoice.androidChannelId : 'adhan_silent',
+      settings.playSound ? rawName : ''
+    );
+    if (ok) {
+      return {
+        status: 'scheduled',
+        mode: 'native-alarm',
+        usedFallbackChannel: false,
+        fireAt,
+      };
+    }
+    return {
+      status: 'unavailable',
+      mode: 'native-alarm',
+      usedFallbackChannel: false,
+      fireAt,
+    };
+  }
+
+  // 2. Legacy Capacitor LocalNotifications fallback (for older APKs without BitburgerNative.scheduleAlarm)
   const plugin = getPlugin();
   if (!plugin) {
-    return { status: 'unavailable', usedFallbackChannel: false, fireAt };
+    return { status: 'unavailable', mode: 'web', usedFallbackChannel: false, fireAt };
   }
 
   try {
@@ -397,7 +651,7 @@ export async function scheduleNativeTestAdhanAlarm(
       perms = await plugin.requestPermissions();
     }
     if (perms.display !== 'granted') {
-      return { status: 'denied', usedFallbackChannel: false, fireAt };
+      return { status: 'denied', mode: 'capacitor', usedFallbackChannel: false, fireAt };
     }
 
     try {
@@ -407,7 +661,6 @@ export async function scheduleNativeTestAdhanAlarm(
     }
 
     const existingChannels = await getExistingChannelSet(plugin);
-    const chosenVoice = getAdhanVoiceOption(settings.adhanVoice);
     const resolved = settings.playSound
       ? resolveChannelAndSound(existingChannels, chosenVoice.androidChannelId, chosenVoice.androidSound, [
           { channelId: 'adhan_standard', sound: 'adhan.mp3' },
@@ -418,7 +671,6 @@ export async function scheduleNativeTestAdhanAlarm(
           { channelId: undefined, sound: undefined },
         ]);
 
-    const t = UI_TEXT[lang];
     await plugin.schedule({
       notifications: [
         {
@@ -435,10 +687,11 @@ export async function scheduleNativeTestAdhanAlarm(
 
     return {
       status: 'scheduled',
+      mode: 'capacitor',
       usedFallbackChannel: resolved.usedFallback,
       fireAt,
     };
   } catch {
-    return { status: 'unavailable', usedFallbackChannel: false, fireAt };
+    return { status: 'unavailable', mode: 'capacitor', usedFallbackChannel: false, fireAt };
   }
 }
