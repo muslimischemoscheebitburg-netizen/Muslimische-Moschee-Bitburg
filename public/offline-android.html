@@ -3,7 +3,7 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-    <title>Bitburger Moschee — Offline</title>
+    <title>Bitburger Moschee — Verbindung</title>
     <style>
       * { box-sizing: border-box; margin: 0; padding: 0; }
       body {
@@ -36,31 +36,37 @@
         display: flex;
         align-items: center;
         justify-content: center;
-        font-size: 30px;
       }
       h1 {
-        font-size: 22px;
+        font-size: 21px;
         font-weight: 700;
         color: #f8f5ec;
         margin-bottom: 10px;
       }
       .subtitle {
-        font-size: 13px;
-        letter-spacing: 0.08em;
+        font-size: 12px;
+        letter-spacing: 0.12em;
         text-transform: uppercase;
         color: #d4af37;
-        margin-bottom: 18px;
+        margin-bottom: 16px;
+        font-weight: 600;
       }
       p {
-        font-size: 15px;
+        font-size: 14px;
         line-height: 1.55;
         color: rgba(248, 245, 236, 0.85);
         margin-bottom: 10px;
       }
+      .status {
+        font-size: 13px;
+        color: #d4af37;
+        margin: 10px 0 6px;
+        min-height: 20px;
+      }
       .note {
         font-size: 13px;
         color: rgba(248, 245, 236, 0.68);
-        margin: 14px 0 24px;
+        margin: 10px 0 22px;
       }
       .btn {
         display: inline-flex;
@@ -82,7 +88,8 @@
       }
       .ar {
         direction: rtl;
-        font-size: 14px;
+        font-size: 13px;
+        line-height: 1.65;
         color: rgba(248, 245, 236, 0.72);
         margin-top: 18px;
       }
@@ -90,13 +97,80 @@
   </head>
   <body>
     <main class="card">
-      <div class="badge" aria-hidden="true">🕌</div>
+      <div class="badge" aria-hidden="true">
+        <svg width="32" height="32" viewBox="0 0 24 24" fill="#d4af37" xmlns="http://www.w3.org/2000/svg">
+          <path d="M12 2c.6 0 1 .4 1 1v1.1c2.8.5 5 2.9 5 5.9v2h1c.6 0 1 .4 1 1v7c0 .6-.4 1-1 1h-4v-4c0-1.7-1.3-3-3-3s-3 1.3-3 3v4H5c-.6 0-1-.4-1-1v-7c0-.6.4-1 1-1h1v-2c0-3 2.2-5.4 5-5.9V3c0-.6.4-1 1-1z" />
+        </svg>
+      </div>
       <div class="subtitle">Bitburger Moschee</div>
-      <h1>Keine Internetverbindung</h1>
-      <p>Bitte prüfe dein WLAN oder mobiles Internet, um die aktuellen Gebetszeiten, PDFs und Neuigkeiten zu laden.</p>
+      <h1 id="headline">Verbindung wird geladen…</h1>
+      <p id="desc">Die Internetverbindung wurde kurz unterbrochen. Die App verbindet sich automatisch neu.</p>
+      <div class="status" id="status">Automatischer Neuversuch…</div>
       <p class="note">Dein aktivierter Adhan-Alarm klingelt auch ohne Internet ganz normal weiter.</p>
-      <a class="btn" href="https://moschee-bitburg.pages.dev">Erneut versuchen</a>
-      <p class="ar">لا يوجد اتصال بالإنترنت. يرجى التحقق من الشبكة والمحاولة مرة أخرى. أذان الصلاة المفعّل يعمل حتى بدون إنترنت.</p>
+      <a class="btn" id="retryBtn" href="https://moschee-bitburg.pages.dev">Jetzt erneut laden</a>
+      <p class="ar">تم انقطاع الاتصال مؤقتًا. سيُعاد الاتصال تلقائيًا. أذان الصلاة المفعّل يعمل حتى بدون إنترنت.</p>
     </main>
+    <script>
+      (function () {
+        var target = 'https://moschee-bitburg.pages.dev';
+        var attempts = 0;
+        var statusEl = document.getElementById('status');
+        var headlineEl = document.getElementById('headline');
+        var descEl = document.getElementById('desc');
+        var retryBtn = document.getElementById('retryBtn');
+        var timer = null;
+
+        function tryReconnect() {
+          if (attempts >= 12) {
+            headlineEl.textContent = 'Keine Internetverbindung';
+            descEl.textContent = 'Bitte prüfe dein WLAN oder mobiles Internet und tippe dann auf „Jetzt erneut laden“.';
+            statusEl.textContent = '';
+            return;
+          }
+          attempts += 1;
+          statusEl.textContent = 'Verbindungsversuch ' + attempts + '…';
+          try {
+            if (window.BitburgerNative && typeof window.BitburgerNative.isOffline === 'function') {
+              if (window.BitburgerNative.isOffline()) {
+                headlineEl.textContent = 'Keine Internetverbindung';
+                statusEl.textContent = 'Warte auf WLAN oder mobiles Netz…';
+                scheduleNext(3500);
+                return;
+              }
+            }
+          } catch (e) {}
+
+          if (navigator.onLine === false) {
+            headlineEl.textContent = 'Keine Internetverbindung';
+            statusEl.textContent = 'Warte auf WLAN oder mobiles Netz…';
+            scheduleNext(3500);
+            return;
+          }
+          window.location.replace(target);
+        }
+
+        function scheduleNext(ms) {
+          if (timer) clearTimeout(timer);
+          timer = setTimeout(tryReconnect, ms);
+        }
+
+        retryBtn.addEventListener('click', function (e) {
+          e.preventDefault();
+          attempts = 0;
+          statusEl.textContent = 'Wird geladen…';
+          window.location.replace(target);
+        });
+
+        window.addEventListener('online', function () {
+          attempts = 0;
+          statusEl.textContent = 'Netz wieder da — wird geöffnet…';
+          setTimeout(function () {
+            window.location.replace(target);
+          }, 300);
+        });
+
+        scheduleNext(1500);
+      })();
+    </script>
   </body>
 </html>

@@ -669,10 +669,14 @@ import android.util.Base64;
 import android.webkit.DownloadListener;
 import android.webkit.JavascriptInterface;
 import android.webkit.URLUtil;
+import android.webkit.WebResourceError;
+import android.webkit.WebResourceRequest;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.widget.Toast;
+import com.getcapacitor.Bridge;
 import com.getcapacitor.BridgeActivity;
+import com.getcapacitor.BridgeWebViewClient;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileOutputStream;
@@ -683,13 +687,25 @@ import org.json.JSONObject;
 public class MainActivity extends BridgeActivity {
     private static final int BRIDGE_VERSION = 3;
     private static final int REQ_POST_NOTIFICATIONS = 1001;
+    private static final String APP_URL = "https://moschee-bitburg.pages.dev";
+    private static final String OFFLINE_URL = "file:///android_asset/public/offline-android.html";
     private MediaPlayer activePlayer;
+    private boolean showingOfflinePage = false;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         createAdhanChannels();
         configureNativeBridgeAndDownloads();
+    }
+
+    @Override
+    public void onResume() {
+        super.onResume();
+        if (showingOfflinePage && isNetworkAvailable() && this.bridge != null && this.bridge.getWebView() != null) {
+            showingOfflinePage = false;
+            this.bridge.getWebView().loadUrl(APP_URL);
+        }
     }
 
     @Override
@@ -768,6 +784,40 @@ public class MainActivity extends BridgeActivity {
         settings.setCacheMode(isNetworkAvailable() ? WebSettings.LOAD_DEFAULT : WebSettings.LOAD_CACHE_ELSE_NETWORK);
 
         webView.addJavascriptInterface(new BitburgerNativeBridge(webView), "BitburgerNative");
+
+        final Bridge customBridge = this.bridge;
+        webView.post(() -> customBridge.getWebView().setWebViewClient(new BridgeWebViewClient(customBridge) {
+            @Override
+            public void onPageFinished(WebView view, String url) {
+                super.onPageFinished(view, url);
+                if (url != null && url.startsWith(APP_URL)) {
+                    showingOfflinePage = false;
+                }
+            }
+
+            @Override
+            public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && request != null && request.isForMainFrame()) {
+                    String failingUrl = request.getUrl() != null ? request.getUrl().toString() : "";
+                    if (!failingUrl.startsWith("file://")) {
+                        showingOfflinePage = true;
+                        view.loadUrl(OFFLINE_URL);
+                        return;
+                    }
+                }
+                super.onReceivedError(view, request, error);
+            }
+
+            @Override
+            public void onReceivedError(WebView view, int errorCode, String description, String failingUrl) {
+                if (failingUrl != null && !failingUrl.startsWith("file://")) {
+                    showingOfflinePage = true;
+                    view.loadUrl(OFFLINE_URL);
+                    return;
+                }
+                super.onReceivedError(view, errorCode, description, failingUrl);
+            }
+        }));
 
         webView.setDownloadListener(new DownloadListener() {
             @Override
