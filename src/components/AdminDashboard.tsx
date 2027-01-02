@@ -3,19 +3,15 @@ import {
   ArrowLeft,
   Calendar,
   Check,
-  Download,
   Eye,
-  EyeOff,
   FileText,
   Image as ImageIcon,
   Inbox,
-  KeyRound,
   LayoutDashboard,
   LogOut,
   Menu,
   Palette,
   Plus,
-  RotateCcw,
   Trash2,
   Type,
   Upload,
@@ -34,9 +30,9 @@ import {
   MONTH_NAMES,
   UI_TEXT,
 } from '../i18n/translations';
+import { ActiveAdminSessionsCard } from './ActiveAdminSessionsCard';
 import { FestivalModeCard } from './FestivalModeCard';
 import {
-  AdminAuthHashes,
   DesignAccentPreset,
   DesignFont,
   DesignRadius,
@@ -51,10 +47,8 @@ import {
   SiteContentOverrides,
 } from '../types';
 import {
-  apiChangePasswords,
   apiDeleteFile,
   apiUploadFile,
-  AuthMode,
   getSafeApkUrl,
   getSafePaypalUrl,
 } from '../utils/api';
@@ -63,7 +57,6 @@ import {
   formatFileSize,
   getActiveKhutbaInfo,
   saveBinaryFile,
-  sha256Hex,
 } from '../utils/storage';
 
 type AdminTab =
@@ -74,8 +67,7 @@ type AdminTab =
   | 'texts'
   | 'media'
   | 'design'
-  | 'inbox'
-  | 'security';
+  | 'inbox';
 
 interface AdminDashboardProps {
   lang: Lang;
@@ -83,17 +75,15 @@ interface AdminDashboardProps {
   cloudOnline: boolean;
   hasDb: boolean;
   hasR2: boolean;
-  authMode: AuthMode;
+  adminName: string;
   data: MosqueSiteData;
-  authHashes: AdminAuthHashes;
   onUpdateData: (next: MosqueSiteData) => void;
-  onUpdateAuth: (next: AdminAuthHashes) => void;
   onToggleInquiry: (id: string, resolved: boolean) => void;
   onDeleteInquiry: (id: string) => void;
   onPreviewPdf: (pdf: PdfAttachment, title: string) => void;
-  onResetAll: () => void;
   onViewPublicSite: () => void;
   onLogout: () => void;
+  onForceLogout: (reason?: string) => void;
   onNotify: (msg: string) => void;
 }
 
@@ -103,17 +93,15 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   cloudOnline,
   hasDb,
   hasR2,
-  authMode,
+  adminName,
   data,
-  authHashes,
   onUpdateData,
-  onUpdateAuth,
   onToggleInquiry,
   onDeleteInquiry,
   onPreviewPdf,
-  onResetAll,
   onViewPublicSite,
   onLogout,
+  onForceLogout,
   onNotify,
 }) => {
   const t = UI_TEXT[lang];
@@ -146,15 +134,6 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const [evCap, setEvCap] = useState(60);
   const [evDesc, setEvDesc] = useState('');
 
-  // Password Change State
-  const [pw1New, setPw1New] = useState('');
-  const [pw1Confirm, setPw1Confirm] = useState('');
-  const [pw2New, setPw2New] = useState('');
-  const [pw2Confirm, setPw2Confirm] = useState('');
-  const [showChangePw, setShowChangePw] = useState(false);
-  const [pwMessage, setPwMessage] = useState('');
-  const [pwError, setPwError] = useState(false);
-
   const navItems: Array<{ id: AdminTab; label: string; icon: React.ComponentType<{ className?: string }> }> = [
     { id: 'overview', label: t.admNavOverview, icon: LayoutDashboard },
     { id: 'pdfs', label: t.admNavPdfs, icon: FileText },
@@ -164,7 +143,6 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     { id: 'media', label: t.admNavMedia, icon: ImageIcon },
     { id: 'design', label: t.admNavDesign, icon: Palette },
     { id: 'inbox', label: t.admNavInbox, icon: Inbox },
-    { id: 'security', label: t.admNavSecurity, icon: KeyRound },
   ];
 
   const uploadedPdfCount = data.monthlyPdfs.filter((m) => m.pdf !== null).length;
@@ -390,82 +368,6 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     reader.readAsDataURL(file);
   };
 
-  const handleUpdatePasswords = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setPwMessage('');
-    setPwError(false);
-
-    const p1 = pw1New.trim();
-    const p1c = pw1Confirm.trim();
-    const p2 = pw2New.trim();
-    const p2c = pw2Confirm.trim();
-
-    if (p1 && p1 !== p1c) { setPwError(true); setPwMessage(t.admPwMismatchErr); return; }
-    if (p2 && p2 !== p2c) { setPwError(true); setPwMessage(t.admPwMismatchErr); return; }
-    if (!p1 && !p2) { setPwError(true); setPwMessage(t.admPwNoneErr); return; }
-
-    if (cloudOnline && hasDb) {
-      if ((p1 && p1.length < 6) || (p2 && p2.length < 6)) {
-        setPwError(true);
-        setPwMessage(t.cfSetupErrLen);
-        return;
-      }
-      const res = await apiChangePasswords({
-        step1Password: p1 || undefined,
-        step2Password: p2 || undefined,
-      });
-      if (!res.ok) {
-        setPwError(true);
-        setPwMessage(res.error ?? t.cfSaveErr);
-        return;
-      }
-      onUpdateAuth({ ...authHashes, updatedAt: res.updatedAt ?? new Date().toLocaleString() });
-      setPw1New(''); setPw1Confirm(''); setPw2New(''); setPw2Confirm('');
-      setPwError(false);
-      setPwMessage(t.admPwSavedOk);
-      return;
-    }
-
-    let next1 = authHashes.step1Hash;
-    let next2 = authHashes.step2Hash;
-    if (p1) {
-      if (p1.length < 4) { setPwError(true); setPwMessage(t.admPwShortErr); return; }
-      next1 = await sha256Hex(p1);
-    }
-    if (p2) {
-      if (p2.length < 4) { setPwError(true); setPwMessage(t.admPwShortErr); return; }
-      next2 = await sha256Hex(p2);
-    }
-    onUpdateAuth({ step1Hash: next1, step2Hash: next2, updatedAt: new Date().toLocaleString() });
-    setPw1New(''); setPw1Confirm(''); setPw2New(''); setPw2Confirm('');
-    setPwError(false);
-    setPwMessage(t.admPwSavedOk);
-  };
-
-  const handleExportBackup = () => {
-    const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `bitburger-moschee-backup-${new Date().toISOString().slice(0, 10)}.json`;
-    a.click();
-    URL.revokeObjectURL(url);
-  };
-
-  const handleImportBackup = (file: File) => {
-    const reader = new FileReader();
-    reader.onload = () => {
-      try {
-        const parsed = JSON.parse(String(reader.result)) as MosqueSiteData;
-        if (!parsed.design) return;
-        onUpdateData(parsed);
-      } catch {
-        // ignore invalid json
-      }
-    };
-    reader.readAsText(file);
-  };
-
   const activeNavItem = navItems.find((n) => n.id === tab) ?? navItems[0];
 
   return (
@@ -654,7 +556,15 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         {tab === 'overview' && (
           <div className="space-y-8">
             <div>
-              <h2 className="font-display text-3xl font-bold tracking-tight">{t.admHello}</h2>
+              <h2 className="font-display text-3xl font-bold tracking-tight">
+                {adminName
+                  ? lang === 'ar'
+                    ? `مرحبًا ${adminName}`
+                    : lang === 'en'
+                      ? `Hello ${adminName}`
+                      : `Hallo ${adminName}`
+                  : t.admHello}
+              </h2>
               <p className="mt-1 text-sm text-[#525C56]">{t.admHelloSub}</p>
             </div>
             <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
@@ -676,6 +586,14 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 <p className="mt-2 font-mono-nums text-3xl font-bold text-[#101613]">{openInquiries}</p>
               </div>
             </div>
+            <ActiveAdminSessionsCard
+              lang={lang}
+              cloudOnline={cloudOnline}
+              hasDb={hasDb}
+              currentAdminName={adminName}
+              onForceLogout={onForceLogout}
+              onNotify={onNotify}
+            />
             <FestivalModeCard
               lang={lang}
               design={data.design}
@@ -688,7 +606,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 { id: 'design' as AdminTab, title: t.admNavDesign, desc: t.admCardDesignDesc },
                 { id: 'media' as AdminTab, title: t.admNavMedia, desc: t.admCardMediaDesc },
                 { id: 'texts' as AdminTab, title: t.admNavTexts, desc: t.admCardTextsDesc },
-                { id: 'security' as AdminTab, title: t.admNavSecurity, desc: t.admCardSecDesc },
+                { id: 'inbox' as AdminTab, title: t.admNavInbox, desc: t.admHelloSub },
               ].map((c) => (
                 <button
                   key={c.id}
@@ -697,7 +615,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   className="card-modern p-5 text-start hover:border-[var(--accent)] transition-colors cursor-pointer"
                 >
                   <h3 className="font-display text-lg font-semibold text-[#101613]">{c.title}</h3>
-                  <p className="mt-1 text-sm text-[#525C56]">{c.desc}</p>
+                  <p className="mt-1 text-sm text-[#525C56] line-clamp-2">{c.desc}</p>
                 </button>
               ))}
             </div>
@@ -1134,78 +1052,6 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 ))}
               </div>
             )}
-          </div>
-        )}
-
-        {tab === 'security' && (
-          <div className="space-y-6">
-            <div>
-              <h2 className="font-display text-3xl font-bold">{t.admSecTitle}</h2>
-              <p className="mt-1 text-sm text-[#525C56]">{t.admSecSub}</p>
-            </div>
-            {cloudOnline && authMode === 'env' ? (
-              <div className="card-modern p-6 text-sm text-[#2F3733]">{t.cfEnvManagedNote}</div>
-            ) : (
-              <form onSubmit={handleUpdatePasswords} className="card-modern p-6 space-y-5">
-                <div className="flex justify-end">
-                  <button
-                    type="button"
-                    onClick={() => setShowChangePw((v) => !v)}
-                    className="inline-flex items-center gap-1.5 text-xs font-medium text-[#525C56] hover:text-[#101613] cursor-pointer"
-                  >
-                    {showChangePw ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
-                    {showChangePw ? t.pwHide : t.pwShow}
-                  </button>
-                </div>
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                  <div>
-                    <label className="block text-xs font-medium uppercase text-[#67716B] mb-1">{t.admPw1New}</label>
-                    <input type={showChangePw ? 'text' : 'password'} autoCapitalize="none" autoCorrect="off" spellCheck={false} value={pw1New} onChange={(e) => setPw1New(e.target.value)} placeholder={t.admKeepPlaceholder} className="w-full rounded-lg border border-[#CFD7D3] px-3 py-2 text-sm" />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-medium uppercase text-[#67716B] mb-1">{t.admPw1Rep}</label>
-                    <input type={showChangePw ? 'text' : 'password'} autoCapitalize="none" autoCorrect="off" spellCheck={false} value={pw1Confirm} onChange={(e) => setPw1Confirm(e.target.value)} className="w-full rounded-lg border border-[#CFD7D3] px-3 py-2 text-sm" />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-medium uppercase text-[#67716B] mb-1">{t.admPw2New}</label>
-                    <input type={showChangePw ? 'text' : 'password'} autoCapitalize="none" autoCorrect="off" spellCheck={false} value={pw2New} onChange={(e) => setPw2New(e.target.value)} placeholder={t.admKeepPlaceholder} className="w-full rounded-lg border border-[#CFD7D3] px-3 py-2 text-sm" />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-medium uppercase text-[#67716B] mb-1">{t.admPw2Rep}</label>
-                    <input type={showChangePw ? 'text' : 'password'} autoCapitalize="none" autoCorrect="off" spellCheck={false} value={pw2Confirm} onChange={(e) => setPw2Confirm(e.target.value)} className="w-full rounded-lg border border-[#CFD7D3] px-3 py-2 text-sm" />
-                  </div>
-                </div>
-                {pwMessage && <p className={`text-sm font-medium ${pwError ? 'text-red-700' : 'accent-text'}`}>{pwMessage}</p>}
-                <div className="flex flex-wrap items-center justify-between gap-4 pt-2 border-t border-[#ECEFED]">
-                  <span className="text-xs text-[#67716B]">
-                    {authHashes.updatedAt ? `${t.admPwChangedLast} ${authHashes.updatedAt}` : t.admPwDefaultActive}
-                  </span>
-                  <button type="submit" className="btn-accent px-5 py-2.5 text-sm font-semibold cursor-pointer">{t.admSavePw}</button>
-                </div>
-              </form>
-            )}
-
-            <div className="card-modern p-6 flex flex-wrap items-center justify-between gap-4">
-              <div>
-                <h3 className="font-display text-lg font-semibold">{t.admBackupTitle}</h3>
-                <p className="text-sm text-[#525C56]">{t.admBackupDesc}</p>
-              </div>
-              <div className="flex flex-wrap gap-2">
-                <button type="button" onClick={handleExportBackup} className="inline-flex items-center gap-1.5 btn-outline-modern px-4 py-2 text-sm font-medium cursor-pointer">
-                  <Download className="h-4 w-4" />
-                  {t.admExportJson}
-                </button>
-                <label className="inline-flex items-center gap-1.5 btn-outline-modern px-4 py-2 text-sm font-medium cursor-pointer">
-                  <Upload className="h-4 w-4" />
-                  {t.admImportJson}
-                  <input type="file" accept="application/json" className="hidden" onChange={(e) => { const f = e.target.files?.[0]; if (f) handleImportBackup(f); e.target.value = ''; }} />
-                </label>
-                <button type="button" onClick={onResetAll} className="inline-flex items-center gap-1.5 rounded-lg border border-red-200 px-4 py-2 text-sm font-medium text-red-700 hover:bg-red-50 cursor-pointer">
-                  <RotateCcw className="h-4 w-4" />
-                  {t.admResetAll}
-                </button>
-              </div>
-            </div>
           </div>
         )}
       </main>

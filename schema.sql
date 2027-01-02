@@ -23,7 +23,12 @@ CREATE TABLE IF NOT EXISTS admin_auth (
 -- Server-seitige Admin-Sessions (nur SHA-256-Hash des Tokens gespeichert)
 CREATE TABLE IF NOT EXISTS admin_sessions (
   token_hash TEXT PRIMARY KEY,
+  id TEXT,
   kind TEXT NOT NULL CHECK (kind IN ('challenge', 'session')),
+  display_name TEXT NOT NULL DEFAULT '',
+  user_agent TEXT NOT NULL DEFAULT '',
+  step2_verified INTEGER NOT NULL DEFAULT 0,
+  last_seen_at INTEGER NOT NULL DEFAULT 0,
   expires_at INTEGER NOT NULL,
   created_at INTEGER NOT NULL
 );

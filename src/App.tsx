@@ -50,25 +50,23 @@ import { FESTIVAL_THEMES, normalizeFestivalMode } from './utils/festivalTheme';
 import {
   apiAdminDeleteInquiry,
   apiAdminLoadData,
-  apiAdminReset,
   apiAdminSaveSite,
   apiAdminToggleInquiry,
   apiAuthLogout,
   apiCancelRsvp,
-  apiCheckAdminSession,
+  apiGetAdminSessionStatus,
   apiLoadPublicSite,
   apiSubmitInquiry,
   apiSubmitRsvp,
   AuthMode,
   checkCloudflareStatus,
+  setAdminToken,
 } from './utils/api';
 import {
-  clearAllBinaryFiles,
   getActiveKhutbaInfo,
   loadAuthHashes,
   loadLang,
   loadSiteData,
-  saveAuthHashes,
   saveLang,
   saveSiteData,
 } from './utils/storage';
@@ -121,12 +119,13 @@ export function App() {
   const [siteData, setSiteData] = useState<MosqueSiteData>(() =>
     loadSiteData(createInitialSiteData())
   );
-  const [authHashes, setAuthHashes] = useState<AdminAuthHashes>(() => loadAuthHashes());
+  const [authHashes] = useState<AdminAuthHashes>(() => loadAuthHashes());
 
   const [cloudOnline, setCloudOnline] = useState(false);
   const [hasDb, setHasDb] = useState(false);
   const [hasR2, setHasR2] = useState(false);
   const [authMode, setAuthMode] = useState<AuthMode>('setup');
+  const [adminName, setAdminName] = useState<string>('');
   const saveTimerRef = useRef<number | null>(null);
 
   const [searchOpen, setSearchOpen] = useState(false);
@@ -184,9 +183,6 @@ export function App() {
       setHasDb(status.hasDb);
       setHasR2(status.hasR2);
       setAuthMode(status.authMode);
-      if (status.authUpdatedAt) {
-        setAuthHashes((prev) => ({ ...prev, updatedAt: status.authUpdatedAt ?? prev.updatedAt }));
-      }
       if (status.hasDb) {
         try {
           const pub = await apiLoadPublicSite();
@@ -223,20 +219,25 @@ export function App() {
 
       // Check long-lived server-verified HttpOnly cookie (400-day sliding TTL).
       // Only clear signed-in state when the server EXPLICITLY returns 'unauthenticated'.
-      const sessionState = await apiCheckAdminSession();
+      const sessionStatus = await apiGetAdminSessionStatus();
       if (!active) return;
-      if (sessionState === 'unauthenticated') {
+      if (sessionStatus.state === 'unauthenticated') {
+        setAdminToken(null);
+        setAdminName('');
         writePersistedAdminState(false, false);
         setAdminSessionActive(false);
         setAdminViewOpen(false);
         return;
       }
-      if (sessionState === 'offline') {
+      if (sessionStatus.state === 'offline') {
         // Network blip / offline: keep remembered signed-in state intact.
         return;
       }
 
       // Authenticated! Keep the admin signed in and preserve their last view (dashboard or site preview).
+      if (sessionStatus.adminName) {
+        setAdminName(sessionStatus.adminName);
+      }
       const preferredView = readPersistedAdminSignedIn() ? readPersistedAdminView() : true;
       writePersistedAdminState(true, preferredView);
       setAdminSessionActive(true);
@@ -361,9 +362,11 @@ export function App() {
           .catch((err) => {
             if (err instanceof Error && err.message === 'UNAUTHORIZED') {
               writePersistedAdminState(false, false);
+              setAdminToken(null);
+              setAdminName('');
               setAdminSessionActive(false);
               setAdminViewOpen(false);
-              notify(t.toastAdminExit);
+              notify(t.admSessionsLoggedOut);
               return;
             }
             notify(t.cfSaveErr);
@@ -374,10 +377,17 @@ export function App() {
     }
   };
 
-  const updateAuth = (next: AdminAuthHashes) => {
-    setAuthHashes(next);
-    if (!cloudOnline || !hasDb) saveAuthHashes(next);
-  };
+  const handleForceLogout = useCallback(
+    (reason?: string) => {
+      setAdminToken(null);
+      setAdminName('');
+      writePersistedAdminState(false, false);
+      setAdminSessionActive(false);
+      setAdminViewOpen(false);
+      notify(reason ?? t.admSessionsLoggedOut);
+    },
+    [notify, t.admSessionsLoggedOut]
+  );
 
   const handleToggleInquiry = async (id: string, resolved: boolean) => {
     const next = {
@@ -470,8 +480,9 @@ export function App() {
     updateSiteData({ ...siteData, rsvps: siteData.rsvps.filter((r) => r.eventId !== eventId) });
   };
 
-  const handleUnlockAdmin = async (newAuthMode?: AuthMode) => {
+  const handleUnlockAdmin = async (newAuthMode?: AuthMode, signedInName?: string) => {
     if (newAuthMode) setAuthMode(newAuthMode);
+    if (signedInName) setAdminName(signedInName);
     if (cloudOnline && hasDb) {
       try {
         const adminData = await apiAdminLoadData();
@@ -510,24 +521,6 @@ export function App() {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
-  const handleResetAll = async () => {
-    if (cloudOnline && hasDb) {
-      try {
-        await apiAdminReset();
-        const fresh = createInitialSiteData();
-        setSiteData({ ...fresh, inquiries: siteData.inquiries, rsvps: siteData.rsvps });
-        notify(t.toastResetDone);
-      } catch {
-        notify(t.cfSaveErr);
-      }
-      return;
-    }
-    await clearAllBinaryFiles();
-    const fresh = createInitialSiteData();
-    updateSiteData(fresh);
-    notify(t.toastResetDone);
-  };
-
   const handlePreviewMonthPdf = (m: MonthlyPrayerPdf) => {
     if (!m.pdf) return;
     setPdfPreview({
@@ -552,25 +545,26 @@ export function App() {
             cloudOnline={cloudOnline}
             hasDb={hasDb}
             hasR2={hasR2}
-            authMode={authMode}
+            adminName={adminName}
             data={siteData}
-            authHashes={authHashes}
             onUpdateData={updateSiteData}
-            onUpdateAuth={updateAuth}
             onToggleInquiry={handleToggleInquiry}
             onDeleteInquiry={handleDeleteInquiry}
             onPreviewPdf={(pdf, title) => setPdfPreview({ pdf, title })}
-            onResetAll={handleResetAll}
             onViewPublicSite={handleViewPublicSite}
             onLogout={() => {
               if (cloudOnline) {
                 void apiAuthLogout();
+              } else {
+                setAdminToken(null);
               }
+              setAdminName('');
               writePersistedAdminState(false, false);
               setAdminSessionActive(false);
               setAdminViewOpen(false);
               notify(t.toastAdminExit);
             }}
+            onForceLogout={handleForceLogout}
             onNotify={notify}
           />
         </Suspense>

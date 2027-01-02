@@ -70,7 +70,7 @@ const AUTH_MAX_FAILURES = 8;
 const SCHEMA_STATEMENTS = [
   `CREATE TABLE IF NOT EXISTS site_state (id TEXT PRIMARY KEY, json TEXT NOT NULL, updated_at TEXT NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS admin_auth (id INTEGER PRIMARY KEY CHECK (id = 1), step1_salt TEXT NOT NULL, step1_hash TEXT NOT NULL, step2_salt TEXT NOT NULL, step2_hash TEXT NOT NULL, updated_at TEXT NOT NULL)`,
-  `CREATE TABLE IF NOT EXISTS admin_sessions (token_hash TEXT PRIMARY KEY, kind TEXT NOT NULL CHECK (kind IN ('challenge', 'session')), expires_at INTEGER NOT NULL, created_at INTEGER NOT NULL)`,
+  `CREATE TABLE IF NOT EXISTS admin_sessions (token_hash TEXT PRIMARY KEY, id TEXT, kind TEXT NOT NULL CHECK (kind IN ('challenge', 'session')), display_name TEXT NOT NULL DEFAULT '', user_agent TEXT NOT NULL DEFAULT '', step2_verified INTEGER NOT NULL DEFAULT 0, last_seen_at INTEGER NOT NULL DEFAULT 0, expires_at INTEGER NOT NULL, created_at INTEGER NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS auth_attempts (ip_key TEXT PRIMARY KEY, failures INTEGER NOT NULL DEFAULT 0, locked_until INTEGER NOT NULL DEFAULT 0, updated_at INTEGER NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS files_meta (id TEXT PRIMARY KEY, r2_key TEXT NOT NULL UNIQUE, file_name TEXT NOT NULL, content_type TEXT NOT NULL, size_bytes INTEGER NOT NULL, created_at TEXT NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS inquiries (id TEXT PRIMARY KEY, subject TEXT NOT NULL, name TEXT NOT NULL, email TEXT NOT NULL, phone TEXT NOT NULL DEFAULT '', message TEXT NOT NULL, created_at TEXT NOT NULL, resolved INTEGER NOT NULL DEFAULT 0)`,
@@ -81,12 +81,27 @@ const SCHEMA_STATEMENTS = [
   ...PUSH_SCHEMA_STATEMENTS,
 ];
 
+const SESSION_MIGRATIONS = [
+  `ALTER TABLE admin_sessions ADD COLUMN id TEXT`,
+  `ALTER TABLE admin_sessions ADD COLUMN display_name TEXT NOT NULL DEFAULT ''`,
+  `ALTER TABLE admin_sessions ADD COLUMN user_agent TEXT NOT NULL DEFAULT ''`,
+  `ALTER TABLE admin_sessions ADD COLUMN step2_verified INTEGER NOT NULL DEFAULT 0`,
+  `ALTER TABLE admin_sessions ADD COLUMN last_seen_at INTEGER NOT NULL DEFAULT 0`,
+];
+
 let schemaInitialized = false;
 
 async function ensureSchema(db: D1Database): Promise<void> {
   if (schemaInitialized) return;
   for (const sql of SCHEMA_STATEMENTS) {
     await db.prepare(sql).run();
+  }
+  for (const alterSql of SESSION_MIGRATIONS) {
+    try {
+      await db.prepare(alterSql).run();
+    } catch {
+      // Column already exists on migrated database
+    }
   }
   schemaInitialized = true;
 }
@@ -270,6 +285,36 @@ function cleanText(value: unknown, maxLen: number): string {
   return value.trim().slice(0, maxLen);
 }
 
+function cleanDisplayName(value: unknown): string {
+  if (typeof value !== 'string') return '';
+  return value
+    .replace(/[\u0000-\u001F\u007F]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 60);
+}
+
+function parseDeviceLabel(userAgent: string | null): string {
+  const ua = (userAgent ?? '').toLowerCase();
+  let os = 'Gerät';
+  if (ua.includes('iphone')) os = 'iPhone';
+  else if (ua.includes('ipad')) os = 'iPad';
+  else if (ua.includes('android')) os = 'Android';
+  else if (ua.includes('windows')) os = 'Windows';
+  else if (ua.includes('mac os') || ua.includes('macintosh')) os = 'Mac';
+  else if (ua.includes('linux')) os = 'Linux';
+
+  let browser = 'Browser';
+  if (ua.includes('wv') && ua.includes('android')) browser = 'App';
+  else if (ua.includes('edg/')) browser = 'Edge';
+  else if (ua.includes('opr/') || ua.includes('opera')) browser = 'Opera';
+  else if (ua.includes('firefox')) browser = 'Firefox';
+  else if (ua.includes('chrome') || ua.includes('crios')) browser = 'Chrome';
+  else if (ua.includes('safari')) browser = 'Safari';
+
+  return `${os} · ${browser}`;
+}
+
 function sanitizeFileName(name: string): string {
   const base = name.split(/[/\\]/).pop() ?? 'file';
   return base.replace(/[\r\n"<>:|?*]/g, '_').slice(0, 120) || 'file';
@@ -366,48 +411,107 @@ async function clearAuthFailures(db: D1Database, ipKey: string): Promise<void> {
 async function createToken(
   db: D1Database,
   kind: 'challenge' | 'session',
-  ttlMs: number
+  ttlMs: number,
+  meta?: { displayName?: string; deviceLabel?: string; step2Verified?: boolean }
 ): Promise<string> {
+  const res = await createTokenWithId(db, kind, ttlMs, meta);
+  return res.token;
+}
+
+async function createTokenWithId(
+  db: D1Database,
+  kind: 'challenge' | 'session',
+  ttlMs: number,
+  meta?: { displayName?: string; deviceLabel?: string; step2Verified?: boolean }
+): Promise<{ token: string; sessionId: string }> {
   const now = Date.now();
   await db.prepare('DELETE FROM admin_sessions WHERE expires_at < ?').bind(now).run();
   const token = randomHex(32);
   const tokenHash = await sha256Hex(token);
+  const sessionId = randomId('sess');
+  const displayName = cleanDisplayName(meta?.displayName ?? '');
+  const deviceLabel = cleanText(meta?.deviceLabel ?? '', 80);
+  const step2Verified = meta?.step2Verified ? 1 : 0;
   await db
-    .prepare('INSERT INTO admin_sessions (token_hash, kind, expires_at, created_at) VALUES (?, ?, ?, ?)')
-    .bind(tokenHash, kind, now + ttlMs, now)
+    .prepare(
+      'INSERT INTO admin_sessions (token_hash, id, kind, display_name, user_agent, step2_verified, last_seen_at, expires_at, created_at) ' +
+        'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'
+    )
+    .bind(tokenHash, sessionId, kind, displayName, deviceLabel, step2Verified, now, now + ttlMs, now)
     .run();
-  return token;
+  return { token, sessionId };
 }
 
 async function verifySessionToken(
   db: D1Database,
   token: string | null,
   expectedKind: 'challenge' | 'session'
-): Promise<{ tokenHash: string; expiresAt: number } | null> {
+): Promise<{
+  tokenHash: string;
+  sessionId: string;
+  displayName: string;
+  step2Verified: boolean;
+  lastSeenAt: number;
+  expiresAt: number;
+} | null> {
   if (!token) return null;
   const tokenHash = await sha256Hex(token);
   const row = await db
-    .prepare('SELECT token_hash, expires_at, kind FROM admin_sessions WHERE token_hash = ?')
+    .prepare(
+      'SELECT token_hash, id, display_name, step2_verified, last_seen_at, expires_at, kind FROM admin_sessions WHERE token_hash = ?'
+    )
     .bind(tokenHash)
-    .first<{ token_hash: string; expires_at: number; kind: string }>();
+    .first<{
+      token_hash: string;
+      id: string | null;
+      display_name: string | null;
+      step2_verified: number | null;
+      last_seen_at: number | null;
+      expires_at: number;
+      kind: string;
+    }>();
   if (!row || row.kind !== expectedKind || row.expires_at < Date.now()) {
     return null;
   }
-  return { tokenHash, expiresAt: row.expires_at };
+  let sessionId = row.id ?? '';
+  if (!sessionId && expectedKind === 'session') {
+    sessionId = randomId('sess');
+    await db
+      .prepare('UPDATE admin_sessions SET id = ? WHERE token_hash = ?')
+      .bind(sessionId, tokenHash)
+      .run();
+  }
+  return {
+    tokenHash,
+    sessionId,
+    displayName: cleanDisplayName(row.display_name ?? ''),
+    step2Verified: Boolean(row.step2_verified),
+    lastSeenAt: Number(row.last_seen_at) || 0,
+    expiresAt: row.expires_at,
+  };
 }
 
 async function slideSessionIfNeeded(
   db: D1Database,
   tokenHash: string,
-  currentExpiresAt: number
+  currentExpiresAt: number,
+  currentLastSeenAt = 0
 ): Promise<boolean> {
   const now = Date.now();
-  if (currentExpiresAt - now < SESSION_SLIDE_THRESHOLD_MS) {
+  const shouldSlideExpiry = currentExpiresAt - now < SESSION_SLIDE_THRESHOLD_MS;
+  const shouldTouchSeen = now - currentLastSeenAt > 60 * 1000;
+  if (shouldSlideExpiry) {
     await db
-      .prepare('UPDATE admin_sessions SET expires_at = ? WHERE token_hash = ?')
-      .bind(now + SESSION_TTL_MS, tokenHash)
+      .prepare('UPDATE admin_sessions SET expires_at = ?, last_seen_at = ? WHERE token_hash = ?')
+      .bind(now + SESSION_TTL_MS, now, tokenHash)
       .run();
     return true;
+  }
+  if (shouldTouchSeen) {
+    await db
+      .prepare('UPDATE admin_sessions SET last_seen_at = ? WHERE token_hash = ?')
+      .bind(now, tokenHash)
+      .run();
   }
   return false;
 }
@@ -435,12 +539,18 @@ async function getAdminAuthRow(db: D1Database): Promise<AdminAuthRow | null> {
 }
 
 async function signStatelessToken(
-  kind: 'challenge' | 'session',
+  kind: 'challenge' | 'session' | 'name_pending',
   ttlMs: number,
-  secret: string
+  secret: string,
+  displayName?: string
 ): Promise<string> {
-  const payload = JSON.stringify({ k: kind, e: Date.now() + ttlMs, n: randomHex(12) });
-  const payloadB64 = btoa(payload).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  const payload = JSON.stringify({
+    k: kind,
+    e: Date.now() + ttlMs,
+    n: randomHex(12),
+    ...(displayName ? { u: cleanDisplayName(displayName) } : {}),
+  });
+  const payloadB64 = btoa(unescape(encodeURIComponent(payload))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
   const key = await crypto.subtle.importKey(
     'raw',
     new TextEncoder().encode(secret),
@@ -453,14 +563,14 @@ async function signStatelessToken(
   return `st1.${payloadB64}.${sigHex}`;
 }
 
-async function verifyStatelessToken(
+async function verifyStatelessTokenPayload(
   token: string | null,
-  expectedKind: 'challenge' | 'session',
+  expectedKind: 'challenge' | 'session' | 'name_pending',
   secret: string
-): Promise<boolean> {
-  if (!token || !token.startsWith('st1.') || !secret) return false;
+): Promise<{ valid: boolean; displayName: string }> {
+  if (!token || !token.startsWith('st1.') || !secret) return { valid: false, displayName: '' };
   const parts = token.split('.');
-  if (parts.length !== 3) return false;
+  if (parts.length !== 3) return { valid: false, displayName: '' };
   const [, payloadB64, sigHex] = parts;
   const key = await crypto.subtle.importKey(
     'raw',
@@ -472,14 +582,24 @@ async function verifyStatelessToken(
   const expectedSig = new Uint8Array(
     await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(payloadB64))
   );
-  if (!timingSafeEqualBytes(expectedSig, fromHex(sigHex))) return false;
+  if (!timingSafeEqualBytes(expectedSig, fromHex(sigHex))) return { valid: false, displayName: '' };
   try {
     const padded = payloadB64.replace(/-/g, '+').replace(/_/g, '/');
-    const parsed = JSON.parse(atob(padded)) as { k?: string; e?: number };
-    return parsed.k === expectedKind && typeof parsed.e === 'number' && parsed.e > Date.now();
+    const jsonStr = decodeURIComponent(escape(atob(padded)));
+    const parsed = JSON.parse(jsonStr) as { k?: string; e?: number; u?: string };
+    const ok = parsed.k === expectedKind && typeof parsed.e === 'number' && parsed.e > Date.now();
+    return { valid: ok, displayName: ok ? cleanDisplayName(parsed.u ?? '') : '' };
   } catch {
-    return false;
+    return { valid: false, displayName: '' };
   }
+}
+
+async function verifyStatelessToken(
+  token: string | null,
+  expectedKind: 'challenge' | 'session' | 'name_pending',
+  secret: string
+): Promise<boolean> {
+  return (await verifyStatelessTokenPayload(token, expectedKind, secret)).valid;
 }
 
 export async function onRequest(context: PagesContext): Promise<Response> {
@@ -522,8 +642,10 @@ export async function onRequest(context: PagesContext): Promise<Response> {
 
     if (method === 'GET' && route === '/auth/session') {
       const tok = getBearerToken(request) ?? getCookieToken(request);
-      const authenticated = envPw.active && (await verifyStatelessToken(tok, 'session', hmacSecret));
-      if (!authenticated) {
+      const checked = envPw.active
+        ? await verifyStatelessTokenPayload(tok, 'session', hmacSecret)
+        : { valid: false, displayName: '' };
+      if (!checked.valid) {
         return json(
           { authenticated: false },
           200,
@@ -531,9 +653,9 @@ export async function onRequest(context: PagesContext): Promise<Response> {
         );
       }
       // Slide stateless session token + persistent cookie so active admins stay signed in across reloads & reboots
-      const refreshedToken = await signStatelessToken('session', SESSION_TTL_MS, hmacSecret);
+      const refreshedToken = await signStatelessToken('session', SESSION_TTL_MS, hmacSecret, checked.displayName);
       return json(
-        { authenticated: true },
+        { authenticated: true, adminName: checked.displayName, sessionId: 'local' },
         200,
         { 'Set-Cookie': buildSessionCookie(refreshedToken, request, url) }
       );
@@ -567,9 +689,28 @@ export async function onRequest(context: PagesContext): Promise<Response> {
       if (!password) return json({ ok: false }, 401);
       const ok = await timingSafeEqualString(password, envPw.step2);
       if (!ok) return json({ ok: false }, 401);
-      const token = await signStatelessToken('session', SESSION_TTL_MS, hmacSecret);
+      const nameToken = await signStatelessToken('name_pending', CHALLENGE_TTL_MS, hmacSecret);
+      return json({ ok: true, needsName: true, challengeToken: nameToken });
+    }
+
+    if (method === 'POST' && route === '/auth/complete-login') {
+      if (!envPw.active) {
+        return json({ ok: false, error: 'ADMIN_STEP1_PASSWORD / ADMIN_STEP2_PASSWORD secrets are not set.' }, 503);
+      }
+      const body = await readJsonBody<{ challengeToken?: string; displayName?: string }>(request);
+      const pendingOk = await verifyStatelessToken(
+        cleanText(body?.challengeToken, 256) || null,
+        'name_pending',
+        hmacSecret
+      );
+      if (!pendingOk) return json({ ok: false, error: 'Challenge expired' }, 401);
+      const displayName = cleanDisplayName(body?.displayName);
+      if (displayName.length < 2) {
+        return json({ ok: false, error: 'Name required' }, 400);
+      }
+      const token = await signStatelessToken('session', SESSION_TTL_MS, hmacSecret, displayName);
       return json(
-        { ok: true, token },
+        { ok: true, token, adminName: displayName, sessionId: 'local' },
         200,
         { 'Set-Cookie': buildSessionCookie(token, request, url) }
       );
@@ -901,9 +1042,12 @@ export async function onRequest(context: PagesContext): Promise<Response> {
         return json({ error: 'Admin passwords have already been initialized.' }, 409);
       }
 
-      const sessionToken = await createToken(db, 'session', SESSION_TTL_MS);
+      const { token: sessionToken, sessionId } = await createTokenWithId(db, 'session', SESSION_TTL_MS, {
+        displayName: 'Admin',
+        deviceLabel: parseDeviceLabel(request.headers.get('User-Agent')),
+      });
       return json(
-        { ok: true, token: sessionToken, updatedAt },
+        { ok: true, token: sessionToken, sessionId, adminName: 'Admin', updatedAt },
         201,
         { 'Set-Cookie': buildSessionCookie(sessionToken, request, url) }
       );
@@ -922,12 +1066,16 @@ export async function onRequest(context: PagesContext): Promise<Response> {
           cookieTok ? { 'Set-Cookie': buildClearSessionCookie(request, url) } : undefined
         );
       }
-      await slideSessionIfNeeded(db, verified.tokenHash, verified.expiresAt);
+      await slideSessionIfNeeded(db, verified.tokenHash, verified.expiresAt, verified.lastSeenAt);
       const refreshHeaders =
         !bearer && cookieTok
           ? { 'Set-Cookie': buildSessionCookie(cookieTok, request, url) }
           : undefined;
-      return json({ authenticated: true }, 200, refreshHeaders);
+      return json(
+        { authenticated: true, adminName: verified.displayName, sessionId: verified.sessionId },
+        200,
+        refreshHeaders
+      );
     }
 
     // ── AUTH: Step 1 (entered inside Suche box) ─────────────────────────
@@ -993,12 +1141,40 @@ export async function onRequest(context: PagesContext): Promise<Response> {
         return json({ ok: false }, 401);
       }
 
-      // Consume challenge and issue persistent session token + HttpOnly cookie
-      await db.prepare('DELETE FROM admin_sessions WHERE token_hash = ?').bind(challengeSession.tokenHash).run();
+      // Step 2 succeeded — require the admin to enter their display name before issuing a session token
       await clearAuthFailures(db, ipKey);
-      const token = await createToken(db, 'session', SESSION_TTL_MS);
+      const challengeTokenStr = cleanText(body?.challengeToken, 128);
+      await db
+        .prepare('UPDATE admin_sessions SET step2_verified = 1, expires_at = ? WHERE token_hash = ?')
+        .bind(Date.now() + CHALLENGE_TTL_MS, challengeSession.tokenHash)
+        .run();
+      return json({ ok: true, needsName: true, challengeToken: challengeTokenStr });
+    }
+
+    // ── AUTH: Step 3 (mandatory display name before entering Dashboard) ─
+    if (method === 'POST' && route === '/auth/complete-login') {
+      const body = await readJsonBody<{ challengeToken?: string; displayName?: string }>(request);
+      const challengeSession = await verifySessionToken(
+        db,
+        cleanText(body?.challengeToken, 128) || null,
+        'challenge'
+      );
+      if (!challengeSession || !challengeSession.step2Verified) {
+        return json({ ok: false, error: 'Challenge expired' }, 401);
+      }
+      const displayName = cleanDisplayName(body?.displayName);
+      if (displayName.length < 2) {
+        return json({ ok: false, error: 'Name required' }, 400);
+      }
+
+      // Consume challenge and issue persistent named session
+      await db.prepare('DELETE FROM admin_sessions WHERE token_hash = ?').bind(challengeSession.tokenHash).run();
+      const { token, sessionId } = await createTokenWithId(db, 'session', SESSION_TTL_MS, {
+        displayName,
+        deviceLabel: parseDeviceLabel(request.headers.get('User-Agent')),
+      });
       return json(
-        { ok: true, token },
+        { ok: true, token, sessionId, adminName: displayName },
         200,
         { 'Set-Cookie': buildSessionCookie(token, request, url) }
       );
@@ -1036,7 +1212,72 @@ export async function onRequest(context: PagesContext): Promise<Response> {
       return json({ error: 'Unauthorized' }, 401);
     }
     const sessionHash = verifiedSession.tokenHash;
-    await slideSessionIfNeeded(db, verifiedSession.tokenHash, verifiedSession.expiresAt);
+    const currentSessionId = verifiedSession.sessionId;
+    await slideSessionIfNeeded(db, verifiedSession.tokenHash, verifiedSession.expiresAt, verifiedSession.lastSeenAt);
+
+    // ── ADMIN: List active named admin sessions (no token hashes/IPs) ───
+    if (method === 'GET' && route === '/admin/sessions') {
+      const now = Date.now();
+      await db.prepare('DELETE FROM admin_sessions WHERE expires_at < ?').bind(now).run();
+      const rows = await db
+        .prepare(
+          'SELECT id, token_hash, display_name, user_agent, created_at, last_seen_at FROM admin_sessions WHERE kind = ? ORDER BY COALESCE(NULLIF(last_seen_at, 0), created_at) DESC'
+        )
+        .bind('session')
+        .all<{
+          id: string | null;
+          token_hash: string;
+          display_name: string | null;
+          user_agent: string | null;
+          created_at: number;
+          last_seen_at: number | null;
+        }>();
+
+      const sessions: Array<{
+        id: string;
+        name: string;
+        device: string;
+        createdAt: number;
+        lastSeenAt: number;
+        isCurrent: boolean;
+      }> = [];
+
+      for (const row of rows.results ?? []) {
+        let sid = row.id ?? '';
+        if (!sid) {
+          sid = randomId('sess');
+          await db.prepare('UPDATE admin_sessions SET id = ? WHERE token_hash = ?').bind(sid, row.token_hash).run();
+        }
+        sessions.push({
+          id: sid,
+          name: cleanDisplayName(row.display_name ?? ''),
+          device: cleanText(row.user_agent ?? '', 80) || 'Browser',
+          createdAt: Number(row.created_at) || now,
+          lastSeenAt: Number(row.last_seen_at) || Number(row.created_at) || now,
+          isCurrent: row.token_hash === sessionHash,
+        });
+      }
+
+      return json({ sessions });
+    }
+
+    // ── ADMIN: Revoke (kick) a specific admin session immediately ───────
+    if (method === 'DELETE' && segments[0] === 'admin' && segments[1] === 'sessions' && segments[2]) {
+      const targetId = segments[2];
+      if (!SAFE_ID_RE.test(targetId)) {
+        return json({ error: 'Invalid session id' }, 400);
+      }
+      const isSelf = targetId === currentSessionId;
+      await db
+        .prepare('DELETE FROM admin_sessions WHERE kind = ? AND id = ?')
+        .bind('session', targetId)
+        .run();
+      return json(
+        { ok: true, selfRevoked: isSelf },
+        200,
+        isSelf ? { 'Set-Cookie': buildClearSessionCookie(request, url) } : undefined
+      );
+    }
 
     // ── ADMIN: Change passwords ─────────────────────────────────────────
     if (method === 'PUT' && route === '/auth/passwords') {

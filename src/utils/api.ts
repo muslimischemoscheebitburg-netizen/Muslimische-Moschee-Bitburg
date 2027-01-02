@@ -41,18 +41,47 @@ function authHeaders(extra?: Record<string, string>): Record<string, string> {
 
 export type SessionCheckResult = 'authenticated' | 'unauthenticated' | 'offline';
 
+export interface AdminSessionStatus {
+  state: SessionCheckResult;
+  adminName?: string;
+  sessionId?: string;
+}
+
+export interface ActiveAdminSession {
+  id: string;
+  name: string;
+  device: string;
+  createdAt: number;
+  lastSeenAt: number;
+  isCurrent: boolean;
+}
+
 export async function apiCheckAdminSession(): Promise<SessionCheckResult> {
+  const res = await apiGetAdminSessionStatus();
+  return res.state;
+}
+
+export async function apiGetAdminSessionStatus(): Promise<AdminSessionStatus> {
   try {
     const res = await fetch('/api/auth/session', {
       headers: authHeaders(),
       credentials: 'include',
       cache: 'no-store',
     });
-    if (!res.ok) return 'offline';
-    const json = (await res.json()) as { authenticated?: boolean };
-    return json.authenticated ? 'authenticated' : 'unauthenticated';
+    if (!res.ok) return { state: 'offline' };
+    const json = (await res.json()) as {
+      authenticated?: boolean;
+      adminName?: string;
+      sessionId?: string;
+    };
+    if (!json.authenticated) return { state: 'unauthenticated' };
+    return {
+      state: 'authenticated',
+      adminName: json.adminName ?? '',
+      sessionId: json.sessionId ?? '',
+    };
   } catch {
-    return 'offline';
+    return { state: 'offline' };
   }
 }
 
@@ -217,7 +246,15 @@ export async function apiAuthStep1(
 export async function apiAuthStep2(
   challengeToken: string,
   password: string
-): Promise<{ ok: boolean; token?: string; locked?: boolean; expired?: boolean; error?: string }> {
+): Promise<{
+  ok: boolean;
+  token?: string;
+  needsName?: boolean;
+  challengeToken?: string;
+  locked?: boolean;
+  expired?: boolean;
+  error?: string;
+}> {
   try {
     const res = await fetch('/api/auth/step2', {
       method: 'POST',
@@ -229,6 +266,8 @@ export async function apiAuthStep2(
     const json = (await res.json().catch(() => ({}))) as {
       ok?: boolean;
       token?: string;
+      needsName?: boolean;
+      challengeToken?: string;
       error?: string;
     };
     if (res.status === 401 && json.error === 'Challenge expired') {
@@ -241,10 +280,87 @@ export async function apiAuthStep2(
     if (json.ok && json.token) {
       setAdminToken(json.token);
     }
-    return { ok: Boolean(json.ok), token: json.token };
+    return {
+      ok: Boolean(json.ok),
+      token: json.token,
+      needsName: Boolean(json.needsName),
+      challengeToken: json.challengeToken,
+    };
   } catch {
     return { ok: false, error: 'NETWORK_ERROR' };
   }
+}
+
+export async function apiAuthCompleteLogin(
+  challengeToken: string,
+  displayName: string
+): Promise<{
+  ok: boolean;
+  token?: string;
+  adminName?: string;
+  sessionId?: string;
+  expired?: boolean;
+  error?: string;
+}> {
+  try {
+    const res = await fetch('/api/auth/complete-login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'bitburger-admin' },
+      credentials: 'include',
+      body: JSON.stringify({ challengeToken, displayName }),
+    });
+    const json = (await res.json().catch(() => ({}))) as {
+      ok?: boolean;
+      token?: string;
+      adminName?: string;
+      sessionId?: string;
+      error?: string;
+    };
+    if (res.status === 401 && json.error === 'Challenge expired') {
+      return { ok: false, expired: true, error: json.error };
+    }
+    if (!res.ok) return { ok: false, error: json.error ?? `HTTP ${res.status}` };
+    if (json.ok && json.token) {
+      setAdminToken(json.token);
+    }
+    return {
+      ok: Boolean(json.ok),
+      token: json.token,
+      adminName: json.adminName,
+      sessionId: json.sessionId,
+    };
+  } catch {
+    return { ok: false, error: 'NETWORK_ERROR' };
+  }
+}
+
+export async function apiAdminListSessions(): Promise<{
+  sessions: ActiveAdminSession[];
+  unauthorized?: boolean;
+}> {
+  const res = await fetch('/api/admin/sessions', {
+    headers: authHeaders(),
+    credentials: 'include',
+    cache: 'no-store',
+  });
+  if (res.status === 401) return { sessions: [], unauthorized: true };
+  if (!res.ok) throw new Error('Failed to load active sessions');
+  const json = (await res.json()) as { sessions?: ActiveAdminSession[] };
+  return { sessions: json.sessions ?? [] };
+}
+
+export async function apiAdminRevokeSession(
+  sessionId: string
+): Promise<{ ok: boolean; selfRevoked?: boolean; unauthorized?: boolean }> {
+  const res = await fetch(`/api/admin/sessions/${encodeURIComponent(sessionId)}`, {
+    method: 'DELETE',
+    headers: authHeaders(),
+    credentials: 'include',
+  });
+  if (res.status === 401) return { ok: false, unauthorized: true };
+  if (!res.ok) throw new Error('Failed to revoke session');
+  const json = (await res.json()) as { ok?: boolean; selfRevoked?: boolean };
+  return { ok: Boolean(json.ok), selfRevoked: Boolean(json.selfRevoked) };
 }
 
 export async function apiAuthLogout(): Promise<void> {

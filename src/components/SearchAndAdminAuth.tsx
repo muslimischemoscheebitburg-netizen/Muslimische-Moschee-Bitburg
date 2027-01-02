@@ -1,10 +1,11 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowRight, Calendar, Eye, EyeOff, FileText, Lock, Search, ShieldCheck, X } from 'lucide-react';
+import { ArrowRight, Calendar, Eye, EyeOff, FileText, Lock, Search, ShieldCheck, UserRound, X } from 'lucide-react';
 import { pickI18n } from '../data/defaults';
 import { DOC_CATEGORY_LABELS, MONTH_NAMES, UI_TEXT } from '../i18n/translations';
 import { AdminAuthHashes, Lang, MonthlyPrayerPdf, MosqueDocument, MosqueEvent } from '../types';
 import {
   apiAuthBootstrap,
+  apiAuthCompleteLogin,
   apiAuthStep1,
   apiAuthStep2,
   AuthMode,
@@ -21,7 +22,7 @@ interface SearchOverlayProps {
   documents: MosqueDocument[];
   events: MosqueEvent[];
   monthlyPdfs: MonthlyPrayerPdf[];
-  onUnlockAdmin: (newAuthMode?: AuthMode) => void;
+  onUnlockAdmin: (newAuthMode?: AuthMode, adminName?: string) => void;
   onSelectDocument: (doc: MosqueDocument) => void;
   onSelectPdf: (month: MonthlyPrayerPdf) => void;
   onJumpToEvents: () => void;
@@ -46,9 +47,10 @@ export const SearchOverlay: React.FC<SearchOverlayProps> = ({
   const monthNames = MONTH_NAMES[lang];
   const docCatLabels = DOC_CATEGORY_LABELS[lang];
 
-  const [step, setStep] = useState<'search' | 'step2' | 'setup'>('search');
+  const [step, setStep] = useState<'search' | 'step2' | 'name' | 'setup'>('search');
   const [query, setQuery] = useState('');
   const [step2Password, setStep2Password] = useState('');
+  const [adminDisplayName, setAdminDisplayName] = useState('');
   const [challengeToken, setChallengeToken] = useState('');
   const [setupPw1, setSetupPw1] = useState('');
   const [setupPw2, setSetupPw2] = useState('');
@@ -60,12 +62,14 @@ export const SearchOverlay: React.FC<SearchOverlayProps> = ({
 
   const searchInputRef = useRef<HTMLInputElement>(null);
   const step2InputRef = useRef<HTMLInputElement>(null);
+  const nameInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     if (open) {
       setStep('search');
       setQuery('');
       setStep2Password('');
+      setAdminDisplayName('');
       setChallengeToken('');
       setSetupPw1('');
       setSetupPw2('');
@@ -78,6 +82,10 @@ export const SearchOverlay: React.FC<SearchOverlayProps> = ({
   useEffect(() => {
     if (open && step === 'step2') {
       const tm = window.setTimeout(() => step2InputRef.current?.focus(), 60);
+      return () => window.clearTimeout(tm);
+    }
+    if (open && step === 'name') {
+      const tm = window.setTimeout(() => nameInputRef.current?.focus(), 60);
       return () => window.clearTimeout(tm);
     }
   }, [open, step]);
@@ -176,7 +184,12 @@ export const SearchOverlay: React.FC<SearchOverlayProps> = ({
           setErrorMsg(res.error === 'NETWORK_ERROR' ? t.cfSaveErr : res.error);
           return;
         }
-        if (res.ok && res.token) {
+        if (res.ok && res.needsName) {
+          if (res.challengeToken) setChallengeToken(res.challengeToken);
+          setStep2Password('');
+          setAdminDisplayName('');
+          setStep('name');
+        } else if (res.ok && res.token) {
           onClose();
           onUnlockAdmin();
         } else {
@@ -186,14 +199,49 @@ export const SearchOverlay: React.FC<SearchOverlayProps> = ({
       } else if (authHashes.step1Hash && authHashes.step2Hash) {
         const hash = await sha256Hex(step2Password);
         if (hash === authHashes.step2Hash) {
-          onClose();
-          onUnlockAdmin();
+          setStep2Password('');
+          setAdminDisplayName('');
+          setStep('name');
         } else {
           setErrorMsg(t.adminStep2Wrong);
           setStep2Password('');
         }
       } else {
         setErrorMsg(t.adminServerRequired);
+      }
+    } finally {
+      setChecking(false);
+    }
+  };
+
+  const handleNameSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleaned = adminDisplayName.replace(/\s+/g, ' ').trim();
+    if (cleaned.length < 2) {
+      setErrorMsg(t.adminNameEmpty);
+      return;
+    }
+    setChecking(true);
+    setErrorMsg('');
+    try {
+      if (cloudOnline) {
+        const res = await apiAuthCompleteLogin(challengeToken, cleaned);
+        if (res.expired) {
+          setErrorMsg(t.adminChallengeExpired);
+          setStep('search');
+          setChallengeToken('');
+          setAdminDisplayName('');
+          return;
+        }
+        if (res.ok) {
+          onClose();
+          onUnlockAdmin(undefined, res.adminName ?? cleaned);
+        } else {
+          setErrorMsg(res.error ?? t.cfSaveErr);
+        }
+      } else {
+        onClose();
+        onUnlockAdmin(undefined, cleaned);
       }
     } finally {
       setChecking(false);
@@ -450,6 +498,62 @@ export const SearchOverlay: React.FC<SearchOverlayProps> = ({
             <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5 sm:gap-3 pt-1">
               <button type="submit" disabled={checking} className="flex-1 btn-accent min-h-[46px] px-5 py-3 text-sm font-semibold cursor-pointer whitespace-nowrap">
                 {t.cfSetupBtn}
+              </button>
+              <button
+                type="button"
+                onClick={() => { setStep('search'); setErrorMsg(''); }}
+                className="btn-outline-modern min-h-[46px] px-4 py-3 text-sm font-medium cursor-pointer"
+              >
+                {t.backBtn}
+              </button>
+            </div>
+          </form>
+        </div>
+      ) : step === 'name' ? (
+        <div
+          className="w-full max-w-md overflow-hidden bg-white shadow-2xl border border-[#DCE2DF] p-7 sm:p-8"
+          style={{ borderRadius: 'var(--radius-card)' }}
+          onClick={(e) => e.stopPropagation()}
+        >
+          <div className="flex items-start justify-between gap-4">
+            <div className="flex h-12 w-12 items-center justify-center rounded-xl accent-bg-soft accent-text">
+              <UserRound className="h-6 w-6" />
+            </div>
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label={t.closeLabel}
+              className="inline-flex h-9 w-9 items-center justify-center rounded-lg text-[#5E6862] hover:bg-[#F2F5F3] cursor-pointer"
+            >
+              <X className="h-5 w-5" />
+            </button>
+          </div>
+          <h2 className="mt-5 font-display text-2xl font-bold text-[#101613] tracking-tight">
+            {t.adminNameTitle}
+          </h2>
+          <p className="mt-2 text-sm text-[#5E6862]">{t.adminNameDesc}</p>
+          <form onSubmit={handleNameSubmit} className="mt-6 space-y-4">
+            <div>
+              <label htmlFor="admin-display-name" className="block text-xs font-medium uppercase tracking-wider text-[#5E6862] mb-1.5">
+                {t.adminNameLabel}
+              </label>
+              <input
+                ref={nameInputRef}
+                id="admin-display-name"
+                type="text"
+                maxLength={60}
+                value={adminDisplayName}
+                onChange={(e) => setAdminDisplayName(e.target.value)}
+                placeholder={t.adminNamePlaceholder}
+                autoComplete="name"
+                className="w-full border border-[#CFD7D3] bg-[#F8FAF9] px-4 py-3 text-sm text-[#101613] focus:border-[var(--accent)] focus:bg-white focus:outline-none"
+                style={{ borderRadius: 'var(--radius-btn)' }}
+              />
+            </div>
+            {errorMsg && <p className="text-sm font-medium text-red-700">{errorMsg}</p>}
+            <div className="flex items-center gap-3 pt-1">
+              <button type="submit" disabled={checking} className="flex-1 btn-accent min-h-[46px] px-5 py-3 text-sm font-semibold cursor-pointer">
+                {t.adminNameBtn}
               </button>
               <button
                 type="button"
