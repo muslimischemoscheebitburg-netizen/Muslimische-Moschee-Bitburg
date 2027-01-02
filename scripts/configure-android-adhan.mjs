@@ -140,26 +140,40 @@ import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.app.Service;
+import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
+import android.content.IntentFilter;
 import android.content.pm.ServiceInfo;
+import android.database.ContentObserver;
 import android.media.AudioAttributes;
+import android.media.AudioManager;
 import android.media.MediaPlayer;
 import android.net.Uri;
 import android.os.Build;
+import android.os.Handler;
 import android.os.IBinder;
+import android.os.Looper;
 import android.os.PowerManager;
 import android.os.VibrationEffect;
 import android.os.Vibrator;
+import android.provider.Settings;
 
 public class AdhanPlaybackService extends Service {
     public static final String ACTION_START = "de.bitburgermoschee.app.ACTION_START_ADHAN";
     public static final String ACTION_STOP = "de.bitburgermoschee.app.ACTION_STOP_ADHAN";
     public static final String CHANNEL_VISUAL_ID = "adhan_alarm_visual_v2";
     public static final int DEFAULT_NOTIF_ID = 9999;
+    private static final long HARDWARE_STOP_GRACE_MS = 1200L;
 
     private MediaPlayer mediaPlayer;
     private PowerManager.WakeLock wakeLock;
+    private BroadcastReceiver screenButtonReceiver;
+    private ContentObserver volumeObserver;
+    private long playbackStartedAtMs = 0L;
+    private int initialAlarmVol = -1;
+    private int initialRingVol = -1;
+    private int initialMusicVol = -1;
 
     @Override
     public IBinder onBind(Intent intent) {
@@ -180,6 +194,12 @@ public class AdhanPlaybackService extends Service {
         if (title == null || title.isEmpty()) title = "Bitburger Moschee";
         if (body == null || body.isEmpty()) body = "Zeit für das Gebet.";
 
+        if (isPhoneCallActive()) {
+            AdhanAlarmReceiver.showSilentNotification(this, notifId, title, body);
+            stopAndFinish();
+            return START_NOT_STICKY;
+        }
+
         ensureVisualChannel();
         Notification notification = buildAlarmNotification(notifId, title, body);
         try {
@@ -193,6 +213,8 @@ public class AdhanPlaybackService extends Service {
             if (nm != null) nm.notify(notifId, notification);
         }
 
+        playbackStartedAtMs = System.currentTimeMillis();
+        registerHardwareStopListeners();
         acquireWakeLock();
         vibrateBriefly();
         startAlarmAudio(rawName);
@@ -348,7 +370,98 @@ public class AdhanPlaybackService extends Service {
         }
     }
 
+    private boolean isPhoneCallActive() {
+        try {
+            AudioManager am = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
+            if (am == null) return false;
+            int mode = am.getMode();
+            return mode == AudioManager.MODE_IN_CALL
+                    || mode == AudioManager.MODE_IN_COMMUNICATION
+                    || mode == AudioManager.MODE_RINGTONE;
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    private void registerHardwareStopListeners() {
+        unregisterHardwareStopListeners();
+
+        // 1. Power button (screen off OR screen on) stops Adhan instantly without unlocking
+        try {
+            screenButtonReceiver = new BroadcastReceiver() {
+                @Override
+                public void onReceive(Context context, Intent intent) {
+                    if (intent == null) return;
+                    String action = intent.getAction();
+                    if (Intent.ACTION_SCREEN_OFF.equals(action) || Intent.ACTION_SCREEN_ON.equals(action)) {
+                        if (System.currentTimeMillis() - playbackStartedAtMs >= HARDWARE_STOP_GRACE_MS) {
+                            stopAndFinish();
+                        }
+                    }
+                }
+            };
+            IntentFilter filter = new IntentFilter();
+            filter.addAction(Intent.ACTION_SCREEN_OFF);
+            filter.addAction(Intent.ACTION_SCREEN_ON);
+            if (Build.VERSION.SDK_INT >= 33) {
+                registerReceiver(screenButtonReceiver, filter, Context.RECEIVER_NOT_EXPORTED);
+            } else {
+                registerReceiver(screenButtonReceiver, filter);
+            }
+        } catch (Exception ignored) {
+            screenButtonReceiver = null;
+        }
+
+        // 2. Volume Up / Volume Down side buttons stop Adhan instantly (even with screen off)
+        try {
+            final AudioManager am = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
+            if (am != null) {
+                initialAlarmVol = am.getStreamVolume(AudioManager.STREAM_ALARM);
+                initialRingVol = am.getStreamVolume(AudioManager.STREAM_RING);
+                initialMusicVol = am.getStreamVolume(AudioManager.STREAM_MUSIC);
+                volumeObserver = new ContentObserver(new Handler(Looper.getMainLooper())) {
+                    @Override
+                    public void onChange(boolean selfChange) {
+                        if (System.currentTimeMillis() - playbackStartedAtMs < HARDWARE_STOP_GRACE_MS) {
+                            return;
+                        }
+                        try {
+                            int curAlarm = am.getStreamVolume(AudioManager.STREAM_ALARM);
+                            int curRing = am.getStreamVolume(AudioManager.STREAM_RING);
+                            int curMusic = am.getStreamVolume(AudioManager.STREAM_MUSIC);
+                            if (curAlarm != initialAlarmVol || curRing != initialRingVol || curMusic != initialMusicVol) {
+                                stopAndFinish();
+                            }
+                        } catch (Exception ignored) {
+                        }
+                    }
+                };
+                getContentResolver().registerContentObserver(Settings.System.CONTENT_URI, true, volumeObserver);
+            }
+        } catch (Exception ignored) {
+            volumeObserver = null;
+        }
+    }
+
+    private void unregisterHardwareStopListeners() {
+        if (screenButtonReceiver != null) {
+            try {
+                unregisterReceiver(screenButtonReceiver);
+            } catch (Exception ignored) {
+            }
+            screenButtonReceiver = null;
+        }
+        if (volumeObserver != null) {
+            try {
+                getContentResolver().unregisterContentObserver(volumeObserver);
+            } catch (Exception ignored) {
+            }
+            volumeObserver = null;
+        }
+    }
+
     private void stopAndFinish() {
+        unregisterHardwareStopListeners();
         stopPlayerOnly();
         releaseWakeLock();
         try {
@@ -364,6 +477,7 @@ public class AdhanPlaybackService extends Service {
 
     @Override
     public void onDestroy() {
+        unregisterHardwareStopListeners();
         stopPlayerOnly();
         releaseWakeLock();
         super.onDestroy();
