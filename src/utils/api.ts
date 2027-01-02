@@ -197,29 +197,6 @@ export async function apiCancelRsvp(eventId: string, email: string): Promise<{ t
   return (await res.json()) as { total: number };
 }
 
-export async function apiAuthBootstrap(
-  step1Password: string,
-  step2Password: string
-): Promise<{ ok: boolean; token?: string; updatedAt?: string; error?: string }> {
-  const res = await fetch('/api/auth/bootstrap', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'bitburger-admin' },
-    credentials: 'include',
-    body: JSON.stringify({ step1Password, step2Password }),
-  });
-  const json = (await res.json().catch(() => ({}))) as {
-    ok?: boolean;
-    token?: string;
-    updatedAt?: string;
-    error?: string;
-  };
-  if (res.ok && json.token) {
-    setAdminToken(json.token);
-    return { ok: true, token: json.token, updatedAt: json.updatedAt };
-  }
-  return { ok: false, error: json.error ?? 'Setup failed' };
-}
-
 export async function apiAuthStep1(
   password: string
 ): Promise<{ ok: boolean; challengeToken?: string; locked?: boolean; error?: string }> {
@@ -375,25 +352,6 @@ export async function apiAuthLogout(): Promise<void> {
   } finally {
     setAdminToken(null);
   }
-}
-
-export async function apiChangePasswords(input: {
-  step1Password?: string;
-  step2Password?: string;
-}): Promise<{ ok: boolean; updatedAt?: string; error?: string }> {
-  const res = await fetch('/api/auth/passwords', {
-    method: 'PUT',
-    headers: authHeaders({ 'Content-Type': 'application/json' }),
-    credentials: 'include',
-    body: JSON.stringify(input),
-  });
-  const json = (await res.json().catch(() => ({}))) as {
-    ok?: boolean;
-    updatedAt?: string;
-    error?: string;
-  };
-  if (!res.ok) return { ok: false, error: json.error ?? 'Error' };
-  return { ok: true, updatedAt: json.updatedAt };
 }
 
 export async function apiAdminLoadData(): Promise<{

@@ -62,7 +62,6 @@ const SESSION_TTL_SECONDS = 400 * 24 * 60 * 60; // 400 days (browser max cookie 
 const SESSION_TTL_MS = SESSION_TTL_SECONDS * 1000;
 const SESSION_SLIDE_THRESHOLD_MS = 300 * 24 * 60 * 60 * 1000;
 const ADMIN_COOKIE_NAME = 'bitburger_admin_session';
-const PBKDF2_ITERATIONS = 50000;
 const AUTH_WINDOW_MS = 15 * 60 * 1000;
 const AUTH_LOCK_MS = 10 * 60 * 1000;
 const AUTH_MAX_FAILURES = 8;
@@ -238,39 +237,6 @@ async function timingSafeEqualString(a: string, b: string): Promise<boolean> {
   const ha = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(a)));
   const hb = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(b)));
   return timingSafeEqualBytes(ha, hb);
-}
-
-async function hashPasswordPbkdf2(password: string, saltHex: string): Promise<string> {
-  const key = await crypto.subtle.importKey(
-    'raw',
-    new TextEncoder().encode(password.trim()),
-    'PBKDF2',
-    false,
-    ['deriveBits']
-  );
-  const saltBytes = fromHex(saltHex);
-  const saltBuffer = new Uint8Array(saltBytes).buffer;
-  const derived = await crypto.subtle.deriveBits(
-    {
-      name: 'PBKDF2',
-      salt: saltBuffer,
-      iterations: PBKDF2_ITERATIONS,
-      hash: 'SHA-256',
-    },
-    key,
-    256
-  );
-  return toHex(new Uint8Array(derived));
-}
-
-async function verifyPasswordPbkdf2(
-  password: string,
-  saltHex: string,
-  expectedHashHex: string
-): Promise<boolean> {
-  if (!password.trim() || !saltHex || !expectedHashHex) return false;
-  const actual = await hashPasswordPbkdf2(password, saltHex);
-  return timingSafeEqualBytes(fromHex(actual), fromHex(expectedHashHex));
 }
 
 function getBearerToken(request: Request): string | null {
@@ -520,22 +486,6 @@ function getEnvPasswords(env: Env): { step1: string; step2: string; active: bool
   const step1 = (env.ADMIN_STEP1_PASSWORD ?? '').trim();
   const step2 = (env.ADMIN_STEP2_PASSWORD ?? '').trim();
   return { step1, step2, active: step1.length > 0 && step2.length > 0 };
-}
-
-interface AdminAuthRow {
-  step1_salt: string;
-  step1_hash: string;
-  step2_salt: string;
-  step2_hash: string;
-  updated_at: string;
-}
-
-async function getAdminAuthRow(db: D1Database): Promise<AdminAuthRow | null> {
-  return db
-    .prepare(
-      'SELECT step1_salt, step1_hash, step2_salt, step2_hash, updated_at FROM admin_auth WHERE id = 1'
-    )
-    .first<AdminAuthRow>();
 }
 
 async function signStatelessToken(
@@ -995,62 +945,14 @@ export async function onRequest(context: PagesContext): Promise<Response> {
       return json({ ok: result.ok, status: result.status }, result.ok ? 200 : 502);
     }
 
-    // ── AUTH: Status & One-Time First-Run Bootstrap ─────────────────────
+    // ── AUTH: Status (strictly managed via Cloudflare Secrets) ──────────
     if (method === 'GET' && route === '/auth/status') {
       const envPw = getEnvPasswords(env);
-      if (envPw.active) {
-        return json({ configured: true, mode: 'env', updatedAt: null });
-      }
-      const row = await getAdminAuthRow(db);
-      if (row) {
-        return json({ configured: true, mode: 'db', updatedAt: row.updated_at });
-      }
-      return json({ configured: false, mode: 'setup', updatedAt: null });
-    }
-
-    if (method === 'POST' && route === '/auth/bootstrap') {
-      const envPw = getEnvPasswords(env);
-      if (envPw.active) {
-        return json({ error: 'Admin passwords are already configured via environment secrets.' }, 409);
-      }
-      const existing = await getAdminAuthRow(db);
-      if (existing) {
-        return json({ error: 'Admin passwords have already been initialized.' }, 409);
-      }
-      const body = await readJsonBody<{ step1Password?: string; step2Password?: string }>(request);
-      const p1 = cleanText(body?.step1Password, 128);
-      const p2 = cleanText(body?.step2Password, 128);
-      if (p1.length < 6 || p2.length < 6) {
-        return json({ error: 'Both passwords must be at least 6 characters long.' }, 400);
-      }
-
-      const salt1 = randomHex(16);
-      const salt2 = randomHex(16);
-      const hash1 = await hashPasswordPbkdf2(p1, salt1);
-      const hash2 = await hashPasswordPbkdf2(p2, salt2);
-      const updatedAt = new Date().toISOString();
-
-      const result = await db
-        .prepare(
-          'INSERT OR IGNORE INTO admin_auth (id, step1_salt, step1_hash, step2_salt, step2_hash, updated_at) VALUES (1, ?, ?, ?, ?, ?)'
-        )
-        .bind(salt1, hash1, salt2, hash2, updatedAt)
-        .run();
-
-      const inserted = await getAdminAuthRow(db);
-      if (!inserted || (result.meta && result.meta.changes === 0)) {
-        return json({ error: 'Admin passwords have already been initialized.' }, 409);
-      }
-
-      const { token: sessionToken, sessionId } = await createTokenWithId(db, 'session', SESSION_TTL_MS, {
-        displayName: 'Admin',
-        deviceLabel: parseDeviceLabel(request.headers.get('User-Agent')),
+      return json({
+        configured: envPw.active,
+        mode: envPw.active ? 'env' : 'setup',
+        updatedAt: null,
       });
-      return json(
-        { ok: true, token: sessionToken, sessionId, adminName: 'Admin', updatedAt },
-        201,
-        { 'Set-Cookie': buildSessionCookie(sessionToken, request, url) }
-      );
     }
 
     // ── AUTH: Check persistent admin session (cookie or bearer) ─────────
@@ -1089,15 +991,13 @@ export async function onRequest(context: PagesContext): Promise<Response> {
       if (!password) return json({ ok: false });
 
       const envPw = getEnvPasswords(env);
-      let ok = false;
-      if (envPw.active) {
-        ok = await timingSafeEqualString(password, envPw.step1);
-      } else {
-        const row = await getAdminAuthRow(db);
-        if (row) {
-          ok = await verifyPasswordPbkdf2(password, row.step1_salt, row.step1_hash);
-        }
+      if (!envPw.active) {
+        return json(
+          { ok: false, error: 'ADMIN_STEP1_PASSWORD / ADMIN_STEP2_PASSWORD secrets are not set in Cloudflare.' },
+          503
+        );
       }
+      const ok = await timingSafeEqualString(password, envPw.step1);
 
       if (!ok) {
         return json({ ok: false });
@@ -1126,15 +1026,13 @@ export async function onRequest(context: PagesContext): Promise<Response> {
       if (!password) return json({ ok: false }, 401);
 
       const envPw = getEnvPasswords(env);
-      let ok = false;
-      if (envPw.active) {
-        ok = await timingSafeEqualString(password, envPw.step2);
-      } else {
-        const row = await getAdminAuthRow(db);
-        if (row) {
-          ok = await verifyPasswordPbkdf2(password, row.step2_salt, row.step2_hash);
-        }
+      if (!envPw.active) {
+        return json(
+          { ok: false, error: 'ADMIN_STEP1_PASSWORD / ADMIN_STEP2_PASSWORD secrets are not set in Cloudflare.' },
+          503
+        );
       }
+      const ok = await timingSafeEqualString(password, envPw.step2);
 
       if (!ok) {
         await recordAuthFailure(db, ipKey);
@@ -1279,51 +1177,7 @@ export async function onRequest(context: PagesContext): Promise<Response> {
       );
     }
 
-    // ── ADMIN: Change passwords ─────────────────────────────────────────
-    if (method === 'PUT' && route === '/auth/passwords') {
-      const envPw = getEnvPasswords(env);
-      if (envPw.active) {
-        return json(
-          { error: 'Passwords are managed by Cloudflare Secrets (ADMIN_STEP1_PASSWORD / ADMIN_STEP2_PASSWORD).' },
-          409
-        );
-      }
-      const body = await readJsonBody<{ step1Password?: string; step2Password?: string }>(request);
-      const existing = await getAdminAuthRow(db);
-      if (!existing) {
-        return json({ error: 'Admin auth not initialized' }, 400);
-      }
-
-      const p1 = cleanText(body?.step1Password, 128);
-      const p2 = cleanText(body?.step2Password, 128);
-      if (!p1 && !p2) {
-        return json({ error: 'Provide at least one new password' }, 400);
-      }
-      if ((p1 && p1.length < 6) || (p2 && p2.length < 6)) {
-        return json({ error: 'Password too short (min 6 characters)' }, 400);
-      }
-
-      const salt1 = p1 ? randomHex(16) : existing.step1_salt;
-      const hash1 = p1 ? await hashPasswordPbkdf2(p1, salt1) : existing.step1_hash;
-      const salt2 = p2 ? randomHex(16) : existing.step2_salt;
-      const hash2 = p2 ? await hashPasswordPbkdf2(p2, salt2) : existing.step2_hash;
-      const updatedAt = new Date().toISOString();
-
-      await db
-        .prepare(
-          'UPDATE admin_auth SET step1_salt = ?, step1_hash = ?, step2_salt = ?, step2_hash = ?, updated_at = ? WHERE id = 1'
-        )
-        .bind(salt1, hash1, salt2, hash2, updatedAt)
-        .run();
-
-      // Invalidate all other active sessions
-      await db
-        .prepare('DELETE FROM admin_sessions WHERE kind = ? AND token_hash != ?')
-        .bind('session', sessionHash)
-        .run();
-
-      return json({ ok: true, updatedAt });
-    }
+    // Admin passwords are managed exclusively via Cloudflare Secrets (no in-app password change route)
 
     // ── ADMIN: Load full data including inquiries & RSVPs ───────────────
     if (method === 'GET' && route === '/admin/data') {
